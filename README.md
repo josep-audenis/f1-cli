@@ -42,7 +42,11 @@ Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v
 | `f1 circuit CIRCUIT` (alias `history`) | Circuit information and every race there: winner, grid slot, who started from P1 |
 | `f1 compare A B [-s YEAR]` | Season head-to-head of two drivers, race by race |
 | `f1 records wins\|pole-starts\|podiums [--teams] [-n N]` | All-time leaders |
-| `f1 laps DRIVER [EVENT] [-s YEAR]` | One driver's lap times and positions (1996 onwards) |
+| `f1 laps DRIVER [EVENT] [-s YEAR] [--session S]` | One driver's laps: races from 1996; from 2023 every session, with sectors, speed trap and tyres |
+| `f1 stints [EVENT] [--session S]` | Tyre stints of every car (2023 onwards) |
+| `f1 weather [EVENT] [--session S]` | Air/track temperature, rain and wind through a session (2023 onwards) |
+| `f1 race-control [EVENT] [--session S]` | Flags, safety cars, penalties and other race control messages (2023 onwards) |
+| `f1 pace D1 [D2 ...] [-e EVENT] [--session S]` | Clean-lap pace and per-stint degradation slope, with sample sizes and method notes (2023 onwards) |
 | `f1 pitstops [EVENT] [-s YEAR]` | Pit stops and their durations (2011 onwards) |
 | `f1 cache status` / `f1 cache clear` | Inspect or clear the local cache |
 | `f1 cache download [-s YEAR]` | Fetch a season for offline use; re-run to resume |
@@ -157,8 +161,9 @@ then come from the cache:
 
 - [Jolpica F1](https://github.com/jolpica/jolpica-f1) provides schedule, results and
   standings from 1950 onwards.
-- [OpenF1](https://openf1.org) provides sprint qualifying from 2023 onwards. Its drivers
-  and teams are mapped to Jolpica's ids by car number.
+- [OpenF1](https://openf1.org) provides session data from 2023 onwards: sprint qualifying,
+  laps with sectors, stints, weather and race control. Its drivers are mapped to Jolpica's
+  ids by car number.
 - Both licence their data **CC BY-NC-SA 4.0**, for **non-commercial use**. Data you fetch
   or export with this tool stays under those terms.
 - The tool queries providers directly from your machine. There is no server.

@@ -367,18 +367,16 @@ fn compare_counts_head_to_head() {
 fn laps_and_pit_stops() {
     let e = offline();
     let l = e
-        .laps("webber", SeasonSel::Year(2010), &"monaco".parse().unwrap())
+        .laps(
+            "webber",
+            SeasonSel::Year(2010),
+            &"monaco".parse().unwrap(),
+            None,
+        )
         .unwrap()
         .data;
     assert_eq!(l.laps.len(), 78);
-    assert_eq!(
-        l.laps[0],
-        Lap {
-            lap: 1,
-            position: Some(1),
-            time_ms: Some(86_841)
-        }
-    );
+    assert_eq!(l.laps[0], Lap::basic(1, Some(1), Some(86_841)));
     let p = e
         .pit_stops(SeasonSel::Year(2025), &"monza".parse().unwrap())
         .unwrap()
@@ -394,7 +392,7 @@ fn laps_and_pit_stops() {
         Err(Error::NotAvailable(_))
     ));
     assert!(matches!(
-        e.laps("fangio", SeasonSel::Year(1955), &"1".parse().unwrap()),
+        e.laps("fangio", SeasonSel::Year(1955), &"1".parse().unwrap(), None),
         Err(Error::NotAvailable(_))
     ));
 }
@@ -459,4 +457,114 @@ fn records_rank_ties_and_keep_them_at_the_cut() {
     let teams = e.records(RecordKind::Wins, true, None).unwrap().data;
     assert_eq!((teams.entries.len(), teams.entries[0].count), (1, 4));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- Phase 2 (first slice): OpenF1 session data and pace ----
+
+#[test]
+fn openf1_laps_carry_sectors_tyres_and_race_positions() {
+    let e = offline();
+    let monza = "monza".parse().unwrap();
+    let race = e
+        .laps("NOR", SeasonSel::Year(2025), &monza, None)
+        .unwrap()
+        .data;
+    assert_eq!(race.session, SessionKind::Race);
+    let l1 = &race.laps[0];
+    assert_eq!(
+        (l1.lap, l1.position, l1.time_ms),
+        (1, Some(2), Some(87_923))
+    );
+    assert_eq!(
+        (l1.sector1_ms, l1.compound.as_deref(), l1.tyre_age),
+        (Some(30_109), Some("MEDIUM"), Some(0))
+    );
+
+    let q = e
+        .laps(
+            "NOR",
+            SeasonSel::Year(2025),
+            &monza,
+            Some(SessionKind::Qualifying),
+        )
+        .unwrap()
+        .data;
+    assert_eq!(q.laps[0].pit_out_lap, Some(true));
+    assert_eq!(
+        (q.laps[1].time_ms, q.laps[1].position),
+        (Some(79_611), None)
+    );
+
+    // practice laps before 2023 are outside every provider's coverage
+    assert!(matches!(
+        e.laps(
+            "webber",
+            SeasonSel::Year(2010),
+            &"monaco".parse().unwrap(),
+            Some(SessionKind::Fp1)
+        ),
+        Err(Error::NotAvailable(_))
+    ));
+}
+
+#[test]
+fn session_streams_from_openf1() {
+    let e = offline();
+    let monza = "monza".parse().unwrap();
+    let st = e.stints(SeasonSel::Year(2025), &monza, None).unwrap().data;
+    let nor: Vec<_> = st.entries.iter().filter(|s| s.car_number == 4).collect();
+    assert_eq!(nor.len(), 2);
+    assert_eq!(nor[1].compound.as_deref(), Some("SOFT"));
+    assert_eq!(nor[0].driver.as_ref().unwrap().id, "norris");
+
+    let w = e.weather(SeasonSel::Year(2025), &monza, None).unwrap().data;
+    assert_eq!(w.samples.len(), 144);
+    assert!(w.samples.windows(2).all(|p| p[0].time <= p[1].time));
+
+    let rc = e
+        .race_control(SeasonSel::Year(2025), &monza, None)
+        .unwrap()
+        .data;
+    assert_eq!(rc.messages[0].flag.as_deref(), Some("GREEN"));
+
+    assert!(matches!(
+        e.weather(SeasonSel::Year(2021), &"silverstone".parse().unwrap(), None),
+        Err(Error::NotAvailable(_))
+    ));
+}
+
+#[test]
+fn pace_compares_clean_laps_with_method_notes() {
+    let e = offline();
+    let drivers = ["NOR".to_owned(), "PIA".to_owned()];
+    let p = e
+        .pace(
+            &drivers,
+            SeasonSel::Year(2025),
+            &"monza".parse().unwrap(),
+            None,
+        )
+        .unwrap()
+        .data;
+    let (a, b) = (&p.drivers[0], &p.drivers[1]);
+    assert_eq!(
+        (a.driver.id.as_str(), a.laps_total, a.laps_clean),
+        ("norris", 53, 50)
+    );
+    assert_eq!(b.laps_clean, 50);
+    assert_eq!(p.median_delta_ms, Some(28));
+    assert_eq!(a.stints.len(), 2);
+    assert!(a.stints[0].slope_stderr_ms.is_some());
+    assert!(p.method.iter().any(|m| m.contains("not fuel-corrected")));
+
+    let twice = ["NOR".to_owned(), "norris".to_owned()];
+    assert!(matches!(
+        e.pace(
+            &twice,
+            SeasonSel::Year(2025),
+            &"monza".parse().unwrap(),
+            None
+        ),
+        Err(Error::Usage(_))
+    ));
 }

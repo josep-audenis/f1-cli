@@ -89,6 +89,14 @@ fn every_data_command_emits_a_valid_envelope() {
         ("compare", &["compare", "NOR", "PIA", "-s", "2025"]),
         ("laps", &["laps", "webber", "monaco", "-s", "2010"]),
         ("pitstops", &["pitstops", "monza", "-s", "2025"]),
+        (
+            "laps",
+            &["laps", "NOR", "monza", "-s", "2025", "--session", "q"],
+        ),
+        ("stints", &["stints", "monza", "-s", "2025"]),
+        ("weather", &["weather", "monza", "-s", "2025"]),
+        ("race-control", &["race-control", "monza", "-s", "2025"]),
+        ("pace", &["pace", "NOR", "PIA", "-e", "monza", "-s", "2025"]),
         ("cache.download", &["cache", "download", "-s", "1950"]),
         ("about", &["about"]),
         ("cache.status", &["cache", "status"]),
@@ -170,6 +178,10 @@ fn table_compare_and_career() {
         "career",
         ok(&["driver", "piastri", "--career", "-s", "2025"])
     );
+    insta::assert_snapshot!(
+        "pace",
+        ok(&["pace", "NOR", "PIA", "-e", "monza", "-s", "2025"])
+    );
 }
 
 #[test]
@@ -221,6 +233,8 @@ fn exit_codes() {
     // 3 not found / ambiguous
     assert_eq!(code(&["results", "zzz", "-s", "2010"]).0, 3);
     assert_eq!(code(&["pitstops", "monaco", "-s", "2010"]).0, 6);
+    assert_eq!(code(&["weather", "silverstone", "-s", "2021"]).0, 6);
+    assert_eq!(code(&["pace", "-e", "monza", "-s", "2025"]).0, 2);
     assert_eq!(code(&["compare", "NOR", "NOR", "-s", "2025"]).0, 2);
     assert_eq!(code(&["results", "usa", "-s", "2025"]).0, 3);
     // 5 offline miss

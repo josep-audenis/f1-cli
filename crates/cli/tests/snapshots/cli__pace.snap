@@ -1,0 +1,17 @@
+---
+source: crates/cli/tests/cli.rs
+expression: "ok(&[\"pace\", \"NOR\", \"PIA\", \"-e\", \"monza\", \"-s\", \"2025\"])"
+---
+2025 Italian Grand Prix · Round 16 · Race · Clean-lap pace · median delta +0.028s
+ Code   Driver          Clean   Best       Median     SD ms 
+────── ─────────────── ─────── ────────── ────────── ───────
+ NOR    Lando Norris    50/53   1:20.901   1:22.966     797 
+ PIA    Oscar Piastri   50/53   1:21.245   1:22.938     904 
+
+Stints (slope = ms per lap of tyre age, not fuel-corrected)
+ Code   Stint   Tyre     Laps   Median     Slope   ±SE  
+────── ─────── ──────── ────── ────────── ─────── ──────
+ NOR        1   MEDIUM     44   1:23.054     -31     ±3 
+ NOR        2   SOFT        6   1:21.139      -5    ±40 
+ PIA        1   MEDIUM     43   1:23.047     -53     ±4 
+ PIA        2   SOFT        7   1:21.477     -87   ±157

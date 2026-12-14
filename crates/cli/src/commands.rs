@@ -629,35 +629,341 @@ pub fn records(e: &Engine, kind: RecordKind, teams: bool, limit: usize) -> Resul
     Ok(r)
 }
 
-pub fn laps(e: &Engine, driver: &str, event: &Option<String>, season: SeasonSel) -> Result<Report> {
-    let (mut r, l) = Report::new("laps", e.laps(driver, season, &event_sel(event))?, e.now())?;
+pub fn laps(
+    e: &Engine,
+    driver: &str,
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+) -> Result<Report> {
+    let (mut r, l) = Report::new(
+        "laps",
+        e.laps(driver, season, &event_sel(event), session)?,
+        e.now(),
+    )?;
+    let t = |ms: Option<u64>| ms.map(duration_ms).unwrap_or_default();
+    let detailed = l
+        .laps
+        .iter()
+        .any(|x| x.sector1_ms.is_some() || x.compound.is_some());
     let rows = l
         .laps
         .iter()
         .map(|x| {
-            vec![
+            let mut row = vec![
                 x.lap.to_string(),
                 opt(x.position),
-                x.time_ms.map(duration_ms).unwrap_or_default(),
+                t(x.time_ms),
                 opt(x.time_ms),
+            ];
+            if detailed {
+                row.extend([
+                    t(x.sector1_ms),
+                    t(x.sector2_ms),
+                    t(x.sector3_ms),
+                    opt(x.speed_trap_kph),
+                    opt(x.compound.clone()),
+                    opt(x.tyre_age),
+                    if x.pit_out_lap == Some(true) {
+                        "out".into()
+                    } else {
+                        String::new()
+                    },
+                ]);
+            }
+            row
+        })
+        .collect();
+    let mut cols = vec![
+        num("lap", "Lap"),
+        num("position", "Pos"),
+        num("time", "Time"),
+        csv_only("time_ms"),
+    ];
+    if detailed {
+        cols.extend([
+            num("s1", "S1"),
+            num("s2", "S2"),
+            num("s3", "S3"),
+            num("speed_trap_kph", "Trap"),
+            col("compound", "Tyre"),
+            num("tyre_age", "Age"),
+            col("pit", "Pit"),
+        ]);
+    }
+    r.sections.push(Section::table(
+        Some(format!(
+            "{} {} · Round {} · {} · {} laps",
+            l.event.season,
+            l.event.name,
+            l.event.round,
+            l.session.label(),
+            driver_name(&l.driver)
+        )),
+        cols,
+        rows,
+    ));
+    r.csv = Some(0);
+    Ok(r)
+}
+
+fn heading(ev: &EventRef, session: SessionKind, what: &str) -> Option<String> {
+    Some(format!(
+        "{} {} · Round {} · {} · {what}",
+        ev.season,
+        ev.name,
+        ev.round,
+        session.label()
+    ))
+}
+
+pub fn stints(
+    e: &Engine,
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+) -> Result<Report> {
+    let (mut r, s) = Report::new(
+        "stints",
+        e.stints(season, &event_sel(event), session)?,
+        e.now(),
+    )?;
+    let rows = s
+        .entries
+        .iter()
+        .map(|x| {
+            vec![
+                x.car_number.to_string(),
+                opt(x.driver.as_ref().and_then(|d| d.code.clone())),
+                x.driver.as_ref().map(driver_name).unwrap_or_default(),
+                x.number.to_string(),
+                opt(x.compound.clone()),
+                opt(x.lap_start),
+                opt(x.lap_end),
+                opt(x.tyre_age_at_start),
             ]
         })
         .collect();
     r.sections.push(Section::table(
-        Some(format!(
-            "{} {} · Round {} · {} laps",
-            l.event.season,
-            l.event.name,
-            l.event.round,
-            driver_name(&l.driver)
-        )),
+        heading(&s.event, s.session, "Stints"),
         vec![
-            num("lap", "Lap"),
-            num("position", "Pos"),
-            num("time", "Time"),
-            csv_only("time_ms"),
+            num("number", "No"),
+            col("code", "Code"),
+            col("driver", "Driver"),
+            num("stint", "Stint"),
+            col("compound", "Tyre"),
+            num("lap_start", "From"),
+            num("lap_end", "To"),
+            num("tyre_age_at_start", "Age"),
         ],
         rows,
+    ));
+    r.csv = Some(0);
+    Ok(r)
+}
+
+pub fn weather(
+    e: &Engine,
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+) -> Result<Report> {
+    let (mut r, w) = Report::new(
+        "weather",
+        e.weather(season, &event_sel(event), session)?,
+        e.now(),
+    )?;
+    let range = |f: fn(&WeatherSample) -> Option<f64>| {
+        let v: Vec<f64> = w.samples.iter().filter_map(f).collect();
+        match (
+            v.iter().copied().reduce(f64::min),
+            v.iter().copied().reduce(f64::max),
+        ) {
+            (Some(a), Some(b)) => format!("{a:.1} – {b:.1}"),
+            _ => String::new(),
+        }
+    };
+    let rain = w
+        .samples
+        .iter()
+        .filter(|s| s.rainfall == Some(true))
+        .count();
+    r.sections.push(Section::kv(
+        heading(&w.event, w.session, "Weather"),
+        vec![
+            ("Samples", w.samples.len().to_string()),
+            ("Air °C", range(|s| s.air_c)),
+            ("Track °C", range(|s| s.track_c)),
+            ("Humidity %", range(|s| s.humidity_pct)),
+            ("Wind m/s", range(|s| s.wind_speed_ms)),
+            (
+                "Rain",
+                if rain == 0 {
+                    "none".into()
+                } else {
+                    format!("in {rain} samples")
+                },
+            ),
+        ],
+    ));
+    let rows = w
+        .samples
+        .iter()
+        .map(|s| {
+            vec![
+                s.time.to_string(),
+                opt(s.air_c),
+                opt(s.track_c),
+                opt(s.humidity_pct),
+                opt(s.pressure_hpa),
+                opt(s.rainfall),
+                opt(s.wind_speed_ms),
+                opt(s.wind_direction_deg),
+            ]
+        })
+        .collect();
+    // Per-minute samples go to CSV and JSON only; the table shows the summary.
+    r.sections.push(Section::table(
+        None,
+        vec![
+            csv_only("time"),
+            csv_only("air_c"),
+            csv_only("track_c"),
+            csv_only("humidity_pct"),
+            csv_only("pressure_hpa"),
+            csv_only("rainfall"),
+            csv_only("wind_speed_ms"),
+            csv_only("wind_direction_deg"),
+        ],
+        rows,
+    ));
+    r.csv = Some(1);
+    Ok(r)
+}
+
+pub fn race_control(
+    e: &Engine,
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+) -> Result<Report> {
+    let (mut r, rc) = Report::new(
+        "race-control",
+        e.race_control(season, &event_sel(event), session)?,
+        e.now(),
+    )?;
+    let rows = rc
+        .messages
+        .iter()
+        .map(|m| {
+            vec![
+                local_time(m.time),
+                m.time.to_string(),
+                opt(m.lap),
+                m.category.clone(),
+                opt(m.flag.clone()),
+                opt(m.car_number),
+                m.message.clone(),
+            ]
+        })
+        .collect();
+    r.sections.push(Section::table(
+        heading(&rc.event, rc.session, "Race control"),
+        vec![
+            col("local_time", "Time"),
+            csv_only("time"),
+            num("lap", "Lap"),
+            col("category", "Category"),
+            col("flag", "Flag"),
+            num("car_number", "Car"),
+            col("message", "Message"),
+        ],
+        rows,
+    ));
+    r.csv = Some(0);
+    Ok(r)
+}
+
+pub fn pace(
+    e: &Engine,
+    drivers: &[String],
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+) -> Result<Report> {
+    let (mut r, p) = Report::new(
+        "pace",
+        e.pace(drivers, season, &event_sel(event), session)?,
+        e.now(),
+    )?;
+    let t = |ms: Option<u64>| ms.map(duration_ms).unwrap_or_default();
+    let rows = p
+        .drivers
+        .iter()
+        .map(|d| {
+            vec![
+                opt(d.driver.code.clone()),
+                driver_name(&d.driver),
+                format!("{}/{}", d.laps_clean, d.laps_total),
+                t(d.best_ms),
+                t(d.median_ms),
+                d.stdev_ms.map(|s| format!("{:.0}", s)).unwrap_or_default(),
+            ]
+        })
+        .collect();
+    let mut head = heading(&p.event, p.session, "Clean-lap pace").unwrap_or_default();
+    if let Some(dl) = p.median_delta_ms {
+        head.push_str(&format!(
+            " · median delta {}{:.3}s",
+            if dl >= 0 { "+" } else { "-" },
+            dl.unsigned_abs() as f64 / 1000.0
+        ));
+    }
+    r.sections.push(Section::table(
+        Some(head),
+        vec![
+            col("code", "Code"),
+            col("driver", "Driver"),
+            num("clean_laps", "Clean"),
+            num("best", "Best"),
+            num("median", "Median"),
+            num("stdev_ms", "SD ms"),
+        ],
+        rows,
+    ));
+    let stint_rows = p
+        .drivers
+        .iter()
+        .flat_map(|d| {
+            d.stints.iter().map(|s| {
+                vec![
+                    opt(d.driver.code.clone()),
+                    s.stint.to_string(),
+                    opt(s.compound.clone()),
+                    s.laps.to_string(),
+                    duration_ms(s.median_ms),
+                    s.slope_ms_per_lap
+                        .map(|v| format!("{v:+.0}"))
+                        .unwrap_or_default(),
+                    s.slope_stderr_ms
+                        .map(|v| format!("±{v:.0}"))
+                        .unwrap_or_default(),
+                ]
+            })
+        })
+        .collect();
+    r.sections.push(Section::table(
+        Some("Stints (slope = ms per lap of tyre age, not fuel-corrected)".into()),
+        vec![
+            col("code", "Code"),
+            num("stint", "Stint"),
+            col("compound", "Tyre"),
+            num("laps", "Laps"),
+            num("median", "Median"),
+            num("slope_ms_per_lap", "Slope"),
+            num("slope_stderr_ms", "±SE"),
+        ],
+        stint_rows,
     ));
     r.csv = Some(0);
     Ok(r)

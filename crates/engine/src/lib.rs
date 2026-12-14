@@ -8,6 +8,7 @@
 //! Data obtained through this crate is licensed by its providers (Jolpica F1 and
 //! OpenF1: CC BY-NC-SA 4.0, non-commercial use).
 
+pub mod analysis;
 pub mod cache;
 mod engine;
 mod error;

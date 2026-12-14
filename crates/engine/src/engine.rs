@@ -7,6 +7,7 @@ use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::analysis;
 use crate::cache::Cache;
 use crate::fetch::{Fetcher, SourceInfo};
 use crate::http::Http;
@@ -540,44 +541,10 @@ impl Engine {
         let season = self.norm(season);
         let mut cx = Cx::default();
         let e = self.resolve_event(season, event, &mut cx)?;
-        let Some(sq) = e
-            .sessions
-            .iter()
-            .find(|s| s.kind == SessionKind::SprintQualifying)
-        else {
-            return Err(Error::NotAvailable(format!(
-                "the {} {} had no sprint qualifying session",
-                e.season, e.name
-            )));
-        };
-        if e.season < openf1::FIRST_SEASON {
-            return Err(Error::NotAvailable(format!(
-                "sprint qualifying classifications are available from {} (OpenF1 coverage)",
-                openf1::FIRST_SEASON
-            )));
-        }
-        if !self.is_over(sq.date, sq.start) {
-            return Err(self.not_yet(
-                &e,
-                "sprint qualifying results",
-                SessionKind::SprintQualifying,
-            ));
-        }
-        let sessions = self
-            .openf1
-            .sprint_qualifying_sessions(e.season, &mut cx.sources)?;
-        let session = sessions
-            .iter()
-            .find(|s| s.start.to_zoned_datetime(TimeZone::UTC).date() == sq.date)
-            .ok_or_else(|| {
-                Error::NotAvailable(format!(
-                    "OpenF1 has no sprint qualifying session for the {} {}",
-                    e.season, e.name
-                ))
-            })?;
+        let key = self.openf1_session(&e, SessionKind::SprintQualifying, &mut cx)?;
         let rows = self
             .openf1
-            .qualifying_classification(session.key, e.season, &mut cx.sources)?;
+            .qualifying_classification(key, e.season, &mut cx.sources)?;
         if rows.is_empty() {
             return Err(self.not_yet(
                 &e,
@@ -617,6 +584,274 @@ impl Engine {
             event: e.to_ref(),
             session: SessionKind::SprintQualifying,
             entries,
+        }))
+    }
+
+    /// OpenF1 session key of `kind` at event `e`, after checking the session exists, is
+    /// within OpenF1 coverage and has taken place. Matched by session name and UTC date.
+    fn openf1_session(&self, e: &Event, kind: SessionKind, cx: &mut Cx) -> Result<u32> {
+        let label = kind.label().to_lowercase();
+        let Some(s) = e.sessions.iter().find(|s| s.kind == kind) else {
+            return Err(Error::NotAvailable(format!(
+                "the {} {} had no {label} session",
+                e.season, e.name
+            )));
+        };
+        if e.season < openf1::FIRST_SEASON {
+            return Err(Error::NotAvailable(format!(
+                "{label} session data is available from {} (OpenF1 coverage)",
+                openf1::FIRST_SEASON
+            )));
+        }
+        if !self.is_over(s.date, s.start) {
+            return Err(self.not_yet(e, &format!("{label} data"), kind));
+        }
+        self.openf1
+            .sessions(e.season, &mut cx.sources)?
+            .iter()
+            .find(|x| {
+                x.name == kind.label() && x.start.to_zoned_datetime(TimeZone::UTC).date() == s.date
+            })
+            .map(|x| x.key)
+            .ok_or_else(|| {
+                Error::NotAvailable(format!(
+                    "OpenF1 has no {label} session for the {} {}",
+                    e.season, e.name
+                ))
+            })
+    }
+
+    fn note_session(cx: &mut Cx, session: Option<SessionKind>) -> SessionKind {
+        let kind = session.unwrap_or(SessionKind::Race);
+        let how = if session.is_some() {
+            How::Explicit
+        } else {
+            How::Default
+        };
+        cx.note("session", kind.label(), how, None);
+        kind
+    }
+
+    /// A driver taking part in event `e`, matched by id, code, car number or name.
+    fn resolve_entrant(
+        &self,
+        e: &Event,
+        sel: &str,
+        field: &str,
+        cx: &mut Cx,
+    ) -> Result<(u32, Driver)> {
+        let list = self.entry_list(e, cx)?;
+        let (n, d, _) = pick(
+            "driver",
+            sel,
+            list.iter().map(|x| Candidate {
+                item: x,
+                label: format!("{} ({}, #{})", x.1.id, x.1.full_name(), x.0),
+                exact: [
+                    Some(x.1.id.clone()),
+                    x.1.code.clone(),
+                    Some(x.0.to_string()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
+                fuzzy: vec![x.1.family_name.clone(), x.1.full_name()],
+            }),
+        )?
+        .clone();
+        cx.note(field, &d.id, How::Matched, Some(sel.to_owned()));
+        Ok((n, d))
+    }
+
+    /// OpenF1 laps of one car with its stints merged in; race positions from Jolpica.
+    fn openf1_laps(
+        &self,
+        e: &Event,
+        kind: SessionKind,
+        key: u32,
+        (number, driver): (u32, &Driver),
+        cx: &mut Cx,
+    ) -> Result<Vec<Lap>> {
+        let rows = self.openf1.laps(key, number, e.season, &mut cx.sources)?;
+        let stints: Vec<_> = self
+            .openf1
+            .stints(key, e.season, &mut cx.sources)?
+            .into_iter()
+            .filter(|s| s.driver_number == number)
+            .collect();
+        let positions = match (kind, rows.is_empty()) {
+            (SessionKind::Race, false) => {
+                self.jolpica
+                    .laps(e.season, e.round, &driver.id, &mut cx.sources)?
+            }
+            _ => Vec::new(),
+        };
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let st = stints.iter().find(|s| {
+                    s.lap_start.is_some_and(|a| a <= r.lap) && s.lap_end.is_none_or(|b| r.lap <= b)
+                });
+                Lap {
+                    lap: r.lap,
+                    position: positions
+                        .iter()
+                        .find(|p| p.lap == r.lap)
+                        .and_then(|p| p.position),
+                    time_ms: r.time_ms,
+                    sector1_ms: r.sectors_ms[0],
+                    sector2_ms: r.sectors_ms[1],
+                    sector3_ms: r.sectors_ms[2],
+                    speed_trap_kph: r.speed_trap_kph,
+                    pit_out_lap: Some(r.pit_out),
+                    stint: st.map(|s| s.stint_number),
+                    compound: st.and_then(|s| s.compound.clone()),
+                    tyre_age: st.and_then(|s| Some(s.tyre_age_at_start? + r.lap - s.lap_start?)),
+                }
+            })
+            .collect())
+    }
+
+    /// Stints of every car in a session (OpenF1, 2023 onwards).
+    pub fn stints(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+    ) -> Result<Sourced<Stints>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let rows = self.openf1.stints(key, e.season, &mut cx.sources)?;
+        if rows.is_empty() {
+            return Err(self.not_yet(&e, "stints", kind));
+        }
+        let list = match self.entry_list(&e, &mut cx) {
+            Err(Error::NotAvailable(_)) => Vec::new(),
+            r => r?,
+        };
+        let entries = rows
+            .into_iter()
+            .map(|r| Stint {
+                number: r.stint_number,
+                car_number: r.driver_number,
+                driver: list
+                    .iter()
+                    .find(|x| x.0 == r.driver_number)
+                    .map(|x| x.1.clone()),
+                compound: r.compound,
+                lap_start: r.lap_start,
+                lap_end: r.lap_end,
+                tyre_age_at_start: r.tyre_age_at_start,
+            })
+            .collect();
+        Ok(cx.done(Stints {
+            event: e.to_ref(),
+            session: kind,
+            entries,
+        }))
+    }
+
+    /// Weather samples of a session (OpenF1, 2023 onwards).
+    pub fn weather(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+    ) -> Result<Sourced<Weather>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let samples = self.openf1.weather(key, e.season, &mut cx.sources)?;
+        if samples.is_empty() {
+            return Err(self.not_yet(&e, "weather data", kind));
+        }
+        Ok(cx.done(Weather {
+            event: e.to_ref(),
+            session: kind,
+            samples,
+        }))
+    }
+
+    /// Race control messages of a session (OpenF1, 2023 onwards).
+    pub fn race_control(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+    ) -> Result<Sourced<RaceControl>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let messages = self.openf1.race_control(key, e.season, &mut cx.sources)?;
+        if messages.is_empty() {
+            return Err(self.not_yet(&e, "race control messages", kind));
+        }
+        Ok(cx.done(RaceControl {
+            event: e.to_ref(),
+            session: kind,
+            messages,
+        }))
+    }
+
+    /// Clean-lap pace per driver with stint degradation slopes (OpenF1, 2023 onwards).
+    /// See [`crate::analysis::METHOD`] for the filter and its limits.
+    pub fn pace(
+        &self,
+        drivers: &[String],
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+    ) -> Result<Sourced<Pace>> {
+        if drivers.is_empty() {
+            return Err(Error::Usage("name at least one driver".into()));
+        }
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let neutral = analysis::neutralised_laps(&self.openf1.race_control(
+            key,
+            e.season,
+            &mut cx.sources,
+        )?);
+        let mut out: Vec<DriverPace> = Vec::new();
+        for (i, sel) in drivers.iter().enumerate() {
+            let field = if drivers.len() == 1 {
+                "driver".to_owned()
+            } else {
+                format!("driver_{}", i + 1)
+            };
+            let (n, d) = self.resolve_entrant(&e, sel, &field, &mut cx)?;
+            if out.iter().any(|p| p.driver.id == d.id) {
+                return Err(Error::Usage(format!("{} is named twice", d.id)));
+            }
+            let laps = self.openf1_laps(&e, kind, key, (n, &d), &mut cx)?;
+            if laps.is_empty() {
+                return Err(self.not_yet(&e, &format!("lap times of {}", d.id), kind));
+            }
+            out.push(analysis::driver_pace(d, &laps, &neutral));
+        }
+        let median_delta_ms = match out.as_slice() {
+            [a, b] => a
+                .median_ms
+                .zip(b.median_ms)
+                .map(|(x, y)| x as i64 - y as i64),
+            _ => None,
+        };
+        Ok(cx.done(Pace {
+            event: e.to_ref(),
+            session: kind,
+            drivers: out,
+            median_delta_ms,
+            method: analysis::METHOD.iter().map(|s| s.to_string()).collect(),
         }))
     }
 
@@ -997,30 +1232,47 @@ impl Engine {
         }))
     }
 
-    /// One driver's laps in a race (provider coverage: 1996 onwards).
+    /// One driver's laps in a session. 2023 onwards: OpenF1, any session, with sectors,
+    /// speed trap and tyres (race positions from Jolpica). Earlier: Jolpica, races from 1996.
     pub fn laps(
         &self,
         driver: &str,
         season: SeasonSel,
         event: &EventSel,
+        session: Option<SessionKind>,
     ) -> Result<Sourced<DriverLaps>> {
         let season = self.norm(season);
         let mut cx = Cx::default();
         let e = self.resolve_event(season, event, &mut cx)?;
-        if e.season < 1996 {
+        let kind = Self::note_session(&mut cx, session);
+        let (d, laps) = if e.season >= openf1::FIRST_SEASON {
+            let key = self.openf1_session(&e, kind, &mut cx)?;
+            let (n, d) = self.resolve_entrant(&e, driver, "driver", &mut cx)?;
+            let laps = self.openf1_laps(&e, kind, key, (n, &d), &mut cx)?;
+            (d, laps)
+        } else if kind != SessionKind::Race {
+            return Err(Error::NotAvailable(format!(
+                "{} laps are available from {} (OpenF1 coverage); race laps from 1996",
+                kind.label().to_lowercase(),
+                openf1::FIRST_SEASON
+            )));
+        } else if e.season < 1996 {
             return Err(Error::NotAvailable(
                 "lap times are available from 1996".into(),
             ));
-        }
-        let d = self.resolve_driver(e.season, driver, "driver", &mut cx)?;
-        let laps = self
-            .jolpica
-            .laps(e.season, e.round, &d.id, &mut cx.sources)?;
+        } else {
+            let d = self.resolve_driver(e.season, driver, "driver", &mut cx)?;
+            let laps = self
+                .jolpica
+                .laps(e.season, e.round, &d.id, &mut cx.sources)?;
+            (d, laps)
+        };
         if laps.is_empty() {
-            return Err(self.not_yet(&e, &format!("lap times of {}", d.id), SessionKind::Race));
+            return Err(self.not_yet(&e, &format!("lap times of {}", d.id), kind));
         }
         Ok(cx.done(DriverLaps {
             event: e.to_ref(),
+            session: kind,
             driver: d,
             laps,
         }))

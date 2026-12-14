@@ -1,5 +1,5 @@
-//! OpenF1 (<https://openf1.org>): session-level timing data, 2023 onwards. Used where
-//! Jolpica has no data (currently: sprint qualifying classifications).
+//! OpenF1 (<https://openf1.org>): session-level timing data, 2023 onwards: sprint
+//! qualifying classifications, laps with sectors, stints, weather and race control.
 //! Data licence: CC BY-NC-SA 4.0, non-commercial use. Historical data needs no auth.
 
 use std::time::Duration;
@@ -8,12 +8,14 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::fetch::{Fetcher, SourceInfo};
+use crate::model::{RaceControlMessage, WeatherSample};
 use crate::{Error, Result};
 
 pub const PROVIDER: &str = "openf1";
 pub const LICENSE: &str = "CC BY-NC-SA 4.0";
 pub const DEFAULT_BASE_URL: &str = "https://api.openf1.org/v1/";
-/// Free tier: 3 req/s and 30 req/min. 2 req/s keeps bursts safe; commands make ≤ 2 requests.
+/// Free tier: 3 req/s and 30 req/min. 2 req/s keeps bursts safe; a command makes at most
+/// a handful of OpenF1 requests (one per endpoint, laps one per driver).
 pub const MIN_INTERVAL: Duration = Duration::from_millis(500);
 /// First season OpenF1 covers.
 pub const FIRST_SEASON: u16 = 2023;
@@ -25,6 +27,7 @@ pub(crate) struct OpenF1 {
 #[derive(Debug, Deserialize)]
 struct SessionDto {
     session_key: u32,
+    session_name: String,
     date_start: Timestamp,
     #[serde(default)]
     is_cancelled: bool,
@@ -41,7 +44,64 @@ struct ResultDto {
 
 pub struct Session {
     pub key: u32,
+    /// e.g. "Practice 1", "Sprint Qualifying", "Race" (same as `SessionKind::label`).
+    pub name: String,
     pub start: Timestamp,
+}
+
+#[derive(Debug, Deserialize)]
+struct LapDto {
+    lap_number: u32,
+    duration_sector_1: Option<f64>,
+    duration_sector_2: Option<f64>,
+    duration_sector_3: Option<f64>,
+    lap_duration: Option<f64>,
+    st_speed: Option<u32>,
+    #[serde(default)]
+    is_pit_out_lap: bool,
+}
+
+/// One lap of one driver.
+pub struct LapRow {
+    pub lap: u32,
+    pub time_ms: Option<u64>,
+    pub sectors_ms: [Option<u64>; 3],
+    pub speed_trap_kph: Option<u32>,
+    pub pit_out: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StintRow {
+    pub driver_number: u32,
+    pub stint_number: u32,
+    pub lap_start: Option<u32>,
+    pub lap_end: Option<u32>,
+    pub compound: Option<String>,
+    pub tyre_age_at_start: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WeatherDto {
+    date: Timestamp,
+    air_temperature: Option<f64>,
+    track_temperature: Option<f64>,
+    humidity: Option<f64>,
+    pressure: Option<f64>,
+    rainfall: Option<f64>,
+    wind_speed: Option<f64>,
+    wind_direction: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RaceControlDto {
+    date: Timestamp,
+    lap_number: Option<u32>,
+    category: String,
+    flag: Option<String>,
+    scope: Option<String>,
+    sector: Option<u32>,
+    driver_number: Option<u32>,
+    message: String,
 }
 
 /// One row of a qualifying-type session classification.
@@ -72,16 +132,105 @@ fn seconds_to_ms(v: &serde_json::Value) -> Result<Option<u64>> {
 }
 
 impl OpenF1 {
-    /// Non-cancelled sprint qualifying sessions of `year` (2023 "Sprint Shootout" included).
-    pub fn sprint_qualifying_sessions(&self, year: u16, s: &mut Sources) -> Result<Vec<Session>> {
-        let key = format!("sessions?session_name=Sprint%20Qualifying&year={year}");
+    /// Non-cancelled sessions of `year` (2023 "Sprint Shootout" is named "Sprint Qualifying").
+    pub fn sessions(&self, year: u16, s: &mut Sources) -> Result<Vec<Session>> {
+        let key = format!("sessions?year={year}");
         let rows: Vec<SessionDto> = parse("sessions", self.f.get(&key, Some(year), s)?)?;
         Ok(rows
             .into_iter()
             .filter(|r| !r.is_cancelled)
             .map(|r| Session {
                 key: r.session_key,
+                name: r.session_name,
                 start: r.date_start,
+            })
+            .collect())
+    }
+
+    pub fn laps(
+        &self,
+        session_key: u32,
+        driver_number: u32,
+        year: u16,
+        s: &mut Sources,
+    ) -> Result<Vec<LapRow>> {
+        let key = format!("laps?driver_number={driver_number}&session_key={session_key}");
+        let rows: Vec<LapDto> = parse("laps", self.f.get(&key, Some(year), s)?)?;
+        let ms = |v: Option<f64>| {
+            seconds_to_ms(&v.map_or(serde_json::Value::Null, serde_json::Value::from))
+        };
+        let mut out = rows
+            .into_iter()
+            .map(|r| {
+                Ok(LapRow {
+                    lap: r.lap_number,
+                    time_ms: ms(r.lap_duration)?,
+                    sectors_ms: [
+                        ms(r.duration_sector_1)?,
+                        ms(r.duration_sector_2)?,
+                        ms(r.duration_sector_3)?,
+                    ],
+                    speed_trap_kph: r.st_speed,
+                    pit_out: r.is_pit_out_lap,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        out.sort_by_key(|l| l.lap);
+        Ok(out)
+    }
+
+    pub fn stints(&self, session_key: u32, year: u16, s: &mut Sources) -> Result<Vec<StintRow>> {
+        let key = format!("stints?session_key={session_key}");
+        let mut rows: Vec<StintRow> = parse("stints", self.f.get(&key, Some(year), s)?)?;
+        rows.sort_by_key(|r| (r.driver_number, r.stint_number));
+        Ok(rows)
+    }
+
+    pub fn weather(
+        &self,
+        session_key: u32,
+        year: u16,
+        s: &mut Sources,
+    ) -> Result<Vec<WeatherSample>> {
+        let key = format!("weather?session_key={session_key}");
+        let mut rows: Vec<WeatherDto> = parse("weather", self.f.get(&key, Some(year), s)?)?;
+        rows.sort_by_key(|r| r.date);
+        Ok(rows
+            .into_iter()
+            .map(|r| WeatherSample {
+                time: r.date,
+                air_c: r.air_temperature,
+                track_c: r.track_temperature,
+                humidity_pct: r.humidity,
+                pressure_hpa: r.pressure,
+                rainfall: r.rainfall.map(|x| x > 0.0),
+                wind_speed_ms: r.wind_speed,
+                wind_direction_deg: r.wind_direction,
+            })
+            .collect())
+    }
+
+    pub fn race_control(
+        &self,
+        session_key: u32,
+        year: u16,
+        s: &mut Sources,
+    ) -> Result<Vec<RaceControlMessage>> {
+        let key = format!("race_control?session_key={session_key}");
+        let mut rows: Vec<RaceControlDto> =
+            parse("race_control", self.f.get(&key, Some(year), s)?)?;
+        rows.sort_by_key(|r| r.date);
+        Ok(rows
+            .into_iter()
+            .map(|r| RaceControlMessage {
+                time: r.date,
+                lap: r.lap_number,
+                category: r.category,
+                flag: r.flag,
+                scope: r.scope,
+                sector: r.sector,
+                car_number: r.driver_number,
+                message: r.message,
             })
             .collect())
     }

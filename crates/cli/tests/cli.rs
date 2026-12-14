@@ -94,6 +94,10 @@ fn every_data_command_emits_a_valid_envelope() {
             &["laps", "NOR", "monza", "-s", "2025", "--session", "q"],
         ),
         ("stints", &["stints", "monza", "-s", "2025"]),
+        (
+            "telemetry",
+            &["telemetry", "NOR", "monza", "-s", "2025", "--vs", "PIA"],
+        ),
         ("weather", &["weather", "monza", "-s", "2025"]),
         ("race-control", &["race-control", "monza", "-s", "2025"]),
         ("pace", &["pace", "NOR", "PIA", "-e", "monza", "-s", "2025"]),
@@ -234,6 +238,10 @@ fn exit_codes() {
     assert_eq!(code(&["results", "zzz", "-s", "2010"]).0, 3);
     assert_eq!(code(&["pitstops", "monaco", "-s", "2010"]).0, 6);
     assert_eq!(code(&["weather", "silverstone", "-s", "2021"]).0, 6);
+    assert_eq!(
+        code(&["telemetry", "NOR", "monza", "-s", "2025", "--lap", "99"]).0,
+        6
+    );
     assert_eq!(code(&["pace", "-e", "monza", "-s", "2025"]).0, 2);
     assert_eq!(code(&["compare", "NOR", "NOR", "-s", "2025"]).0, 2);
     assert_eq!(code(&["results", "usa", "-s", "2025"]).0, 3);

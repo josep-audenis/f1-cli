@@ -52,6 +52,7 @@ pub struct Session {
 #[derive(Debug, Deserialize)]
 struct LapDto {
     lap_number: u32,
+    date_start: Option<Timestamp>,
     duration_sector_1: Option<f64>,
     duration_sector_2: Option<f64>,
     duration_sector_3: Option<f64>,
@@ -64,10 +65,34 @@ struct LapDto {
 /// One lap of one driver.
 pub struct LapRow {
     pub lap: u32,
+    pub start: Option<Timestamp>,
     pub time_ms: Option<u64>,
     pub sectors_ms: [Option<u64>; 3],
     pub speed_trap_kph: Option<u32>,
     pub pit_out: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CarDto {
+    date: Timestamp,
+    speed: Option<f64>,
+    rpm: Option<u32>,
+    n_gear: Option<u32>,
+    throttle: Option<f64>,
+    brake: Option<f64>,
+    drs: Option<u32>,
+}
+
+/// One car_data sample (about 3.7 Hz).
+pub struct CarSample {
+    pub time: Timestamp,
+    pub speed_kph: Option<f64>,
+    pub rpm: Option<u32>,
+    pub gear: Option<u32>,
+    pub throttle_pct: Option<f64>,
+    pub brake: Option<bool>,
+    /// Raw DRS code: 10, 12 and 14 mean open.
+    pub drs: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,6 +189,7 @@ impl OpenF1 {
             .map(|r| {
                 Ok(LapRow {
                     lap: r.lap_number,
+                    start: r.date_start,
                     time_ms: ms(r.lap_duration)?,
                     sectors_ms: [
                         ms(r.duration_sector_1)?,
@@ -177,6 +203,37 @@ impl OpenF1 {
             .collect::<Result<Vec<_>>>()?;
         out.sort_by_key(|l| l.lap);
         Ok(out)
+    }
+
+    /// Car channels of one car between two instants (one request per lap).
+    pub fn car_data(
+        &self,
+        session_key: u32,
+        driver_number: u32,
+        (from, to): (Timestamp, Timestamp),
+        year: u16,
+        s: &mut Sources,
+    ) -> Result<Vec<CarSample>> {
+        let t = |x: Timestamp| x.strftime("%Y-%m-%dT%H:%M:%S%.3f").to_string();
+        let key = format!(
+            "car_data?date%3C={}&date%3E={}&driver_number={driver_number}&session_key={session_key}",
+            t(to),
+            t(from)
+        );
+        let mut rows: Vec<CarDto> = parse("car_data", self.f.get(&key, Some(year), s)?)?;
+        rows.sort_by_key(|r| r.date);
+        Ok(rows
+            .into_iter()
+            .map(|r| CarSample {
+                time: r.date,
+                speed_kph: r.speed,
+                rpm: r.rpm,
+                gear: r.n_gear,
+                throttle_pct: r.throttle,
+                brake: r.brake.map(|b| b > 0.0),
+                drs: r.drs,
+            })
+            .collect())
     }
 
     pub fn stints(&self, session_key: u32, year: u16, s: &mut Sources) -> Result<Vec<StintRow>> {

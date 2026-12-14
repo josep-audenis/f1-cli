@@ -568,3 +568,51 @@ fn pace_compares_clean_laps_with_method_notes() {
         Err(Error::Usage(_))
     ));
 }
+
+#[test]
+fn telemetry_of_fastest_lap_with_delta_at_the_line() {
+    let e = offline();
+    let monza = "monza".parse().unwrap();
+    let t = e
+        .telemetry(
+            "NOR",
+            SeasonSel::Year(2025),
+            &monza,
+            None,
+            None,
+            Some("PIA"),
+        )
+        .unwrap()
+        .data;
+    assert_eq!((t.lap.lap, t.lap.lap_time_ms), (53, Some(80_901)));
+    let vs = t.vs.as_ref().unwrap();
+    assert_eq!(
+        (vs.driver.id.as_str(), vs.lap, vs.lap_time_ms),
+        ("piastri", 47, Some(81_245))
+    );
+    let s = &t.lap.samples;
+    assert_eq!(s.len(), 294);
+    assert!(s.windows(2).all(|w| w[0].distance_m <= w[1].distance_m));
+    // Distance integrates to roughly a lap of Monza (5.79 km).
+    assert!((5_600.0..5_900.0).contains(&s.last().unwrap().distance_m));
+    // Distances are scaled to a common length, so the delta at the line is the lap-time gap.
+    let last = s.iter().rev().find_map(|x| x.delta_ms).unwrap();
+    assert!((last - 344).abs() <= 5, "{last}");
+    assert!(vs.samples.iter().all(|x| x.delta_ms.is_none()));
+
+    assert!(matches!(
+        e.telemetry("NOR", SeasonSel::Year(2025), &monza, None, Some(99), None),
+        Err(Error::NotAvailable(_))
+    ));
+    assert!(matches!(
+        e.telemetry(
+            "NOR",
+            SeasonSel::Year(2025),
+            &monza,
+            None,
+            None,
+            Some("norris")
+        ),
+        Err(Error::Usage(_))
+    ));
+}

@@ -1,7 +1,88 @@
 //! Lap analysis: clean-lap filter, pace statistics and stint degradation slope.
 //! Pure functions over model types; the engine fetches, this module computes.
 
-use crate::model::{Driver, DriverPace, Lap, RaceControlMessage, StintPace};
+use jiff::Timestamp;
+
+use crate::model::{Driver, DriverPace, Lap, RaceControlMessage, StintPace, TelemetrySample};
+
+/// What telemetry values mean. Shipped with every `LapTelemetry` output.
+pub const TELEMETRY_METHOD: &[&str] = &[
+    "Samples are OpenF1 car_data at about 3.7 Hz, as published; values between samples are not interpolated.",
+    "distance_m is integrated from speed (trapezoid rule) from the lap start. It drifts by about 1% over a lap, so two laps' distances differ slightly.",
+    "delta_ms compares elapsed time at equal distance, interpolating the compared lap linearly between its samples. The compared lap's distances are scaled so both laps have the same length at the line.",
+    "brake is on/off as published; drs_open means DRS codes 10, 12 or 14.",
+];
+
+/// Fills `elapsed_ms` and `distance_m`. The gap between the lap start and the first sample
+/// is covered at the first sample's speed; a missing speed keeps the previous one.
+pub fn integrate_distance(start: Timestamp, samples: &mut [TelemetrySample]) {
+    let mut d = 0.0;
+    let mut prev: Option<(Timestamp, f64)> = None;
+    for x in samples.iter_mut() {
+        let v = x
+            .speed_kph
+            .map(|k| k / 3.6)
+            .or(prev.map(|p| p.1))
+            .unwrap_or(0.0);
+        let (t0, v0) = prev.unwrap_or((start, v));
+        d += (v0 + v) / 2.0 * x.time.duration_since(t0).as_secs_f64().max(0.0);
+        x.distance_m = d;
+        x.elapsed_ms = x.time.duration_since(start).as_millis().max(0) as u64;
+        prev = Some((x.time, v));
+    }
+}
+
+/// Distance covered by the lap end: the last sample's distance plus its speed held to the line.
+fn lap_length(s: &[TelemetrySample], lap_time_ms: u64) -> Option<f64> {
+    let last = s.last()?;
+    let rest = lap_time_ms.saturating_sub(last.elapsed_ms) as f64 / 1000.0;
+    Some(last.distance_m + last.speed_kph.unwrap_or(0.0) / 3.6 * rest)
+}
+
+/// Sets `delta_ms` on each sample of `lap`: `other`'s elapsed time at the same distance
+/// minus `lap`'s. With both lap times, `other`'s distances are first scaled to `lap`'s
+/// length at the line, so the delta at the line equals the lap-time gap.
+pub fn fill_delta(
+    lap: &mut [TelemetrySample],
+    lap_time_ms: Option<u64>,
+    other: &[TelemetrySample],
+    other_time_ms: Option<u64>,
+) {
+    let len = |s: &[TelemetrySample], t: Option<u64>| t.and_then(|t| lap_length(s, t));
+    let other_len = len(other, other_time_ms);
+    let scale = match (len(lap, lap_time_ms), other_len) {
+        (Some(a), Some(b)) if b > 0.0 => a / b,
+        _ => 1.0,
+    };
+    let mut points: Vec<(f64, f64)> = vec![(0.0, 0.0)];
+    points.extend(
+        other
+            .iter()
+            .map(|p| (p.distance_m * scale, p.elapsed_ms as f64)),
+    );
+    if let (Some(t), Some(l)) = (other_time_ms, other_len) {
+        points.push((l * scale, t as f64)); // the line
+    }
+    for x in lap.iter_mut() {
+        x.delta_ms =
+            time_at(&points, x.distance_m).map(|t| (t - x.elapsed_ms as f64).round() as i64);
+    }
+}
+
+/// Elapsed ms at distance `d`, linear between (distance, elapsed) points.
+fn time_at(points: &[(f64, f64)], d: f64) -> Option<f64> {
+    let mut prev: Option<(f64, f64)> = None;
+    for &(dd, tt) in points {
+        if dd >= d {
+            return Some(match prev {
+                Some((d0, t0)) if dd > d0 => t0 + (tt - t0) * (d - d0) / (dd - d0),
+                _ => tt,
+            });
+        }
+        prev = Some((dd, tt));
+    }
+    None
+}
 
 /// What the pace numbers mean and do not account for. Shipped with every `Pace` output.
 pub const METHOD: &[&str] = &[
@@ -212,6 +293,42 @@ mod tests {
         assert_eq!((s.stint, s.laps), (1, 5));
         assert!((s.slope_ms_per_lap.unwrap() - 100.0).abs() < 1e-9);
         assert!(s.slope_stderr_ms.unwrap() < 1e-6);
+    }
+
+    fn sample(t_ms: i64, kph: f64) -> TelemetrySample {
+        TelemetrySample {
+            time: Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_millis(t_ms),
+            elapsed_ms: 0,
+            distance_m: 0.0,
+            speed_kph: Some(kph),
+            rpm: None,
+            gear: None,
+            throttle_pct: None,
+            brake: None,
+            drs_open: None,
+            delta_ms: None,
+        }
+    }
+
+    #[test]
+    fn distance_and_delta() {
+        // Fake laps: A at 36 km/h (10 m/s), B at 18 km/h (5 m/s), sampled every second from 0.5 s.
+        let mut a: Vec<_> = (0..10).map(|i| sample(500 + 1000 * i, 36.0)).collect();
+        let mut b: Vec<_> = (0..20).map(|i| sample(500 + 1000 * i, 18.0)).collect();
+        integrate_distance(Timestamp::UNIX_EPOCH, &mut a);
+        integrate_distance(Timestamp::UNIX_EPOCH, &mut b);
+        assert_eq!((a[0].elapsed_ms, a[0].distance_m), (500, 5.0));
+        assert!((a[9].distance_m - 95.0).abs() < 1e-9);
+        fill_delta(&mut a, None, &b, None);
+        // At 95 m, A took 9.5 s and B 19 s.
+        assert_eq!(a[9].delta_ms, Some(9_500));
+        // Past the compared lap's distance there is no delta.
+        fill_delta(&mut b, None, &a, None);
+        assert_eq!(b[19].delta_ms, None);
+        // With lap times, B (200 m in 40 s) is scaled to A's length (100 m in 10 s):
+        // A's 95 m sample (9.5 s) meets B at 190 m unscaled, i.e. 38 s.
+        fill_delta(&mut a, Some(10_000), &b, Some(40_000));
+        assert_eq!(a[9].delta_ms, Some(28_500));
     }
 
     #[test]

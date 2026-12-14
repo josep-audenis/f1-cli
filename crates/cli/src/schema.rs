@@ -110,6 +110,12 @@ pub const KINDS: &[Kind] = &[
         schema: || schema_for!(Envelope<DriverLaps>),
     },
     Kind {
+        name: "telemetry",
+        command: "f1 telemetry",
+        description: "One lap's car telemetry by distance, optionally against another lap",
+        schema: || schema_for!(Envelope<LapTelemetry>),
+    },
+    Kind {
         name: "stints",
         command: "f1 stints",
         description: "Tyre stints of every car in a session",

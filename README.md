@@ -43,6 +43,7 @@ Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v
 | `f1 compare A B [-s YEAR]` | Season head-to-head of two drivers, race by race |
 | `f1 records wins\|pole-starts\|podiums [--teams] [-n N]` | All-time leaders |
 | `f1 laps DRIVER [EVENT] [-s YEAR] [--session S]` | One driver's laps: races from 1996; from 2023 every session, with sectors, speed trap and tyres |
+| `f1 telemetry DRIVER [EVENT] [--session S] [--lap N] [--vs DRIVER]` | One lap's speed, throttle, brake, gear, RPM and DRS by distance; `--vs` adds the time delta to another driver's lap (2023 onwards) |
 | `f1 stints [EVENT] [--session S]` | Tyre stints of every car (2023 onwards) |
 | `f1 weather [EVENT] [--session S]` | Air/track temperature, rain and wind through a session (2023 onwards) |
 | `f1 race-control [EVENT] [--session S]` | Flags, safety cars, penalties and other race control messages (2023 onwards) |

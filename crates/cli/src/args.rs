@@ -249,6 +249,28 @@ pub enum Cmd {
         session: SessionArg,
     },
 
+    /// One lap's car telemetry: speed, throttle, brake, gear, RPM, DRS by distance
+    /// (2023 onwards). With --vs, the time delta to another driver's lap.
+    #[command(
+        after_help = "The table shows a summary; every sample is in --format json or csv.\n\nExamples:\n  f1 telemetry NOR monza -s 2025\n  f1 telemetry LEC monza -s 2025 --session q --vs NOR\n  f1 telemetry VER -s 2025 --lap 12 -f csv"
+    )]
+    Telemetry {
+        /// Driver selector.
+        driver: String,
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+        /// Lap number [default: the driver's fastest timed lap].
+        #[arg(long)]
+        lap: Option<u32>,
+        /// Compare with this driver's lap (same --lap, or their fastest).
+        #[arg(long, value_name = "DRIVER")]
+        vs: Option<String>,
+    },
+
     /// Tyre stints of every car in a session (2023 onwards).
     Stints {
         /// Event selector [default: last].

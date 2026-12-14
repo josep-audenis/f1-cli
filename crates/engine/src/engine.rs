@@ -694,6 +694,7 @@ impl Engine {
                 });
                 Lap {
                     lap: r.lap,
+                    start: r.start,
                     position: positions
                         .iter()
                         .find(|p| p.lap == r.lap)
@@ -853,6 +854,128 @@ impl Engine {
             median_delta_ms,
             method: analysis::METHOD.iter().map(|s| s.to_string()).collect(),
         }))
+    }
+
+    /// One lap's car telemetry with distance; with `vs`, the delta to another driver's lap
+    /// at equal distance. Lap: `lap` if given, else each driver's fastest timed lap.
+    /// Costs one car_data request per driver on top of the laps.
+    pub fn telemetry(
+        &self,
+        driver: &str,
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+        lap: Option<u32>,
+        vs: Option<&str>,
+    ) -> Result<Sourced<LapTelemetry>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let mut main = self.lap_trace(&e, kind, key, (driver, "driver"), lap, &mut cx)?;
+        let vs = match vs {
+            Some(v) => {
+                let other = self.lap_trace(&e, kind, key, (v, "vs"), lap, &mut cx)?;
+                if other.driver.id == main.driver.id {
+                    return Err(Error::Usage(format!(
+                        "--vs names {} again",
+                        other.driver.id
+                    )));
+                }
+                analysis::fill_delta(
+                    &mut main.samples,
+                    main.lap_time_ms,
+                    &other.samples,
+                    other.lap_time_ms,
+                );
+                Some(other)
+            }
+            None => None,
+        };
+        Ok(cx.done(LapTelemetry {
+            event: e.to_ref(),
+            session: kind,
+            lap: main,
+            vs,
+            method: analysis::TELEMETRY_METHOD
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        }))
+    }
+
+    fn lap_trace(
+        &self,
+        e: &Event,
+        kind: SessionKind,
+        key: u32,
+        (sel, field): (&str, &str),
+        lap: Option<u32>,
+        cx: &mut Cx,
+    ) -> Result<LapTrace> {
+        let (n, d) = self.resolve_entrant(e, sel, field, cx)?;
+        let laps = self.openf1_laps(e, kind, key, (n, &d), cx)?;
+        let l = match lap {
+            Some(k) => laps.iter().find(|l| l.lap == k).ok_or_else(|| {
+                Error::NotAvailable(format!("{} has no lap {k} in this session", d.id))
+            })?,
+            None => laps
+                .iter()
+                .filter(|l| l.time_ms.is_some() && l.pit_out_lap != Some(true))
+                .min_by_key(|l| l.time_ms)
+                .ok_or_else(|| {
+                    Error::NotAvailable(format!("{} has no timed lap in this session", d.id))
+                })?,
+        };
+        let how = if lap.is_some() {
+            How::Explicit
+        } else {
+            How::Default
+        };
+        let note = lap.is_none().then(|| "fastest timed lap".to_owned());
+        cx.note(&format!("{field}_lap"), l.lap, how, note);
+        let (Some(start), Some(ms)) = (l.start, l.time_ms) else {
+            return Err(Error::NotAvailable(format!(
+                "lap {} of {} has no start time or lap time",
+                l.lap, d.id
+            )));
+        };
+        let end = start
+            .checked_add(SignedDuration::from_millis(ms as i64))
+            .map_err(|_| Error::provider(openf1::PROVIDER, "lap end out of range"))?;
+        let raw = self
+            .openf1
+            .car_data(key, n, (start, end), e.season, &mut cx.sources)?;
+        if raw.is_empty() {
+            return Err(Error::NotAvailable(format!(
+                "no car data for lap {} of {}",
+                l.lap, d.id
+            )));
+        }
+        let mut samples: Vec<TelemetrySample> = raw
+            .into_iter()
+            .map(|r| TelemetrySample {
+                time: r.time,
+                elapsed_ms: 0,
+                distance_m: 0.0,
+                speed_kph: r.speed_kph,
+                rpm: r.rpm,
+                gear: r.gear,
+                throttle_pct: r.throttle_pct,
+                brake: r.brake,
+                drs_open: r.drs.map(|c| matches!(c, 10 | 12 | 14)),
+                delta_ms: None,
+            })
+            .collect();
+        analysis::integrate_distance(start, &mut samples);
+        Ok(LapTrace {
+            driver: d,
+            lap: l.lap,
+            lap_time_ms: l.time_ms,
+            compound: l.compound.clone(),
+            samples,
+        })
     }
 
     /// Car number → (driver, team) for an event, from the weekend's Jolpica classifications.

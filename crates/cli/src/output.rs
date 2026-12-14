@@ -267,6 +267,57 @@ pub fn duration_ms(ms: u64) -> String {
     }
 }
 
+/// Width of the sparklines in table output.
+pub const SPARK_WIDTH: usize = 60;
+
+/// Block-character sparklines, one per series, on a shared x range and y scale so rows
+/// compare. Up to `width` buckets over the x range (at most one per unit of x, so lap
+/// numbers get one bar each); each bar is the mean y of its points. A bucket with no
+/// points is a space.
+pub fn sparklines(series: &[Vec<(f64, f64)>], width: usize) -> Vec<String> {
+    const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let xs = series.iter().flatten().map(|p| p.0);
+    let (Some(x0), Some(x1)) = (xs.clone().reduce(f64::min), xs.reduce(f64::max)) else {
+        return vec![String::new(); series.len()];
+    };
+    let n = width.min((x1 - x0) as usize + 1);
+    let means: Vec<Vec<Option<f64>>> = series
+        .iter()
+        .map(|pts| {
+            let mut sums = vec![(0.0, 0u32); n];
+            for &(x, y) in pts {
+                let i = if x1 > x0 {
+                    ((x - x0) / (x1 - x0) * (n - 1) as f64).round() as usize
+                } else {
+                    0
+                };
+                sums[i].0 += y;
+                sums[i].1 += 1;
+            }
+            sums.iter()
+                .map(|&(s, c)| (c > 0).then(|| s / c as f64))
+                .collect()
+        })
+        .collect();
+    let ys = means.iter().flatten().flatten().copied();
+    let (lo, hi) = (
+        ys.clone().reduce(f64::min).unwrap_or(0.0),
+        ys.reduce(f64::max).unwrap_or(0.0),
+    );
+    means
+        .iter()
+        .map(|m| {
+            m.iter()
+                .map(|m| match m {
+                    None => ' ',
+                    Some(_) if hi <= lo => BARS[0],
+                    Some(v) => BARS[((v - lo) / (hi - lo) * 7.0).round() as usize],
+                })
+                .collect()
+        })
+        .collect()
+}
+
 pub fn local_time(t: Timestamp) -> String {
     t.to_zoned_datetime(TimeZone::system())
         .strftime("%a %Y-%m-%d %H:%M %Z")
@@ -276,6 +327,26 @@ pub fn local_time(t: Timestamp) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparklines_share_scale() {
+        let p = |v: &[f64]| -> Vec<(f64, f64)> {
+            v.iter().enumerate().map(|(i, &y)| (i as f64, y)).collect()
+        };
+        let one = |v: &[f64], w| sparklines(&[p(v)], w).remove(0);
+        assert_eq!(one(&[0.0, 7.0, 14.0], 60), "▁▅█");
+        // Two points per bucket, averaged.
+        assert_eq!(one(&[0.0, 0.0, 10.0, 10.0], 2), "▁█");
+        // A missing x leaves an empty bucket.
+        assert_eq!(sparklines(&[vec![(0.0, 1.0), (2.0, 2.0)]], 60), ["▁ █"]);
+        assert_eq!(one(&[5.0, 5.0], 60), "▁▁");
+        // Rows share one scale: the second series sits in the upper half.
+        assert_eq!(
+            sparklines(&[p(&[0.0, 7.0]), p(&[7.0, 14.0])], 60),
+            ["▁▅", "▅█"]
+        );
+        assert_eq!(sparklines(&[vec![]], 60), [""]);
+    }
 
     #[test]
     fn formats() {

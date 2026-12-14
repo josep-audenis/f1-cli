@@ -110,6 +110,30 @@ pub const KINDS: &[Kind] = &[
         schema: || schema_for!(Envelope<DriverLaps>),
     },
     Kind {
+        name: "stints",
+        command: "f1 stints",
+        description: "Tyre stints of every car in a session",
+        schema: || schema_for!(Envelope<Stints>),
+    },
+    Kind {
+        name: "weather",
+        command: "f1 weather",
+        description: "Weather samples through a session",
+        schema: || schema_for!(Envelope<Weather>),
+    },
+    Kind {
+        name: "race-control",
+        command: "f1 race-control",
+        description: "Race control messages of a session",
+        schema: || schema_for!(Envelope<RaceControl>),
+    },
+    Kind {
+        name: "pace",
+        command: "f1 pace",
+        description: "Clean-lap pace and stint degradation, with method notes",
+        schema: || schema_for!(Envelope<Pace>),
+    },
+    Kind {
         name: "pitstops",
         command: "f1 pitstops",
         description: "Pit stops of a race",

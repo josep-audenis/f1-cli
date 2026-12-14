@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use f1_cli_engine::SeasonSel;
+use f1_cli_engine::model::SessionKind;
 
 pub const DATA_NOTICE: &str = "\
 Data: Jolpica F1 (https://github.com/jolpica/jolpica-f1) and OpenF1 (https://openf1.org),
@@ -65,6 +66,40 @@ pub enum Format {
     Table,
     Json,
     Csv,
+}
+
+#[derive(Debug, Args)]
+pub struct SessionArg {
+    /// Session of the weekend [default: race].
+    #[arg(long, value_name = "SESSION")]
+    pub session: Option<SessionValue>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum SessionValue {
+    Fp1,
+    Fp2,
+    Fp3,
+    #[value(alias = "sq")]
+    SprintQualifying,
+    Sprint,
+    #[value(alias = "q")]
+    Qualifying,
+    Race,
+}
+
+impl SessionArg {
+    pub fn sel(&self) -> Option<SessionKind> {
+        self.session.map(|s| match s {
+            SessionValue::Fp1 => SessionKind::Fp1,
+            SessionValue::Fp2 => SessionKind::Fp2,
+            SessionValue::Fp3 => SessionKind::Fp3,
+            SessionValue::SprintQualifying => SessionKind::SprintQualifying,
+            SessionValue::Sprint => SessionKind::Sprint,
+            SessionValue::Qualifying => SessionKind::Qualifying,
+            SessionValue::Race => SessionKind::Race,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -199,8 +234,10 @@ pub enum Cmd {
         limit: usize,
     },
 
-    /// One driver's lap times and positions in a race (1996 onwards).
-    #[command(after_help = "Examples:\n  f1 laps VER\n  f1 laps webber monaco -s 2010")]
+    /// One driver's laps: times, positions; from 2023 also sectors, speed trap and tyres.
+    #[command(
+        after_help = "Coverage: races from 1996; every session from 2023 (OpenF1).\n\nExamples:\n  f1 laps VER\n  f1 laps webber monaco -s 2010\n  f1 laps NOR monza -s 2025 --session qualifying"
+    )]
     Laps {
         /// Driver selector.
         driver: String,
@@ -208,6 +245,55 @@ pub enum Cmd {
         event: Option<String>,
         #[command(flatten)]
         season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+    },
+
+    /// Tyre stints of every car in a session (2023 onwards).
+    Stints {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+    },
+
+    /// Weather through a session: air and track temperature, rain, wind (2023 onwards).
+    Weather {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+    },
+
+    /// Race control messages: flags, safety cars, penalties, track limits (2023 onwards).
+    RaceControl {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+    },
+
+    /// Clean-lap pace and tyre degradation per driver, with method notes (2023 onwards).
+    #[command(
+        after_help = "Clean laps exclude lap 1, in/out laps, safety car / VSC / red flag laps and laps\nslower than 107% of the driver's best. Not fuel-corrected. See `method` in the JSON.\n\nExamples:\n  f1 pace NOR PIA\n  f1 pace LEC HAM -e monza -s 2025\n  f1 pace VER -e china -s 2025 --session sprint"
+    )]
+    Pace {
+        /// Driver selectors (two give a median delta).
+        #[arg(required = true)]
+        drivers: Vec<String>,
+        /// Event selector [default: last].
+        #[arg(short, long)]
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
     },
 
     /// Pit stops of a race (2011 onwards).

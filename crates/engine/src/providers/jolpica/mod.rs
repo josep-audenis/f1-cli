@@ -330,11 +330,11 @@ impl Jolpica {
         let mut out = Vec::new();
         for l in races.iter().flat_map(|r| &r.laps) {
             for t in l.timings.iter().filter(|t| t.driver_id == driver_id) {
-                out.push(Lap {
-                    lap: map::num("lap", &l.number)?,
-                    position: map::opt_num("position", t.position.as_ref())?,
-                    time_ms: t.time.as_deref().and_then(map::lap_time_ms),
-                });
+                out.push(Lap::basic(
+                    map::num("lap", &l.number)?,
+                    map::opt_num("position", t.position.as_ref())?,
+                    t.time.as_deref().and_then(map::lap_time_ms),
+                ));
             }
         }
         Ok(out)

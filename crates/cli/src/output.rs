@@ -180,7 +180,12 @@ pub fn render(
             w.flush()?;
         }
         Format::Table => {
-            for (i, s) in r.sections.iter().enumerate() {
+            // Sections whose columns are all CSV-only exist for CSV and are not drawn.
+            let shown = r
+                .sections
+                .iter()
+                .filter(|s| s.columns.iter().any(|c| !c.csv_only));
+            for (i, s) in shown.enumerate() {
                 if i > 0 {
                     writeln!(out)?;
                 }

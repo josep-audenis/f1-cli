@@ -298,16 +298,148 @@ pub struct CircuitProfile {
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Lap {
     pub lap: u32,
-    /// Running position at the end of the lap.
+    /// Running position at the end of the lap (races only).
     pub position: Option<u32>,
     pub time_ms: Option<u64>,
+    /// Sector times, speed trap, pit-out flag and tyre: from OpenF1, 2023 onwards.
+    pub sector1_ms: Option<u64>,
+    pub sector2_ms: Option<u64>,
+    pub sector3_ms: Option<u64>,
+    pub speed_trap_kph: Option<u32>,
+    pub pit_out_lap: Option<bool>,
+    pub stint: Option<u32>,
+    /// e.g. "SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET".
+    pub compound: Option<String>,
+    /// Laps on this set of tyres when the lap started (0 = new set).
+    pub tyre_age: Option<u32>,
+}
+
+impl Lap {
+    pub fn basic(lap: u32, position: Option<u32>, time_ms: Option<u64>) -> Self {
+        Lap {
+            lap,
+            position,
+            time_ms,
+            sector1_ms: None,
+            sector2_ms: None,
+            sector3_ms: None,
+            speed_trap_kph: None,
+            pit_out_lap: None,
+            stint: None,
+            compound: None,
+            tyre_age: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct DriverLaps {
     pub event: EventRef,
+    pub session: SessionKind,
     pub driver: Driver,
     pub laps: Vec<Lap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Stint {
+    pub number: u32,
+    /// Car number in the session.
+    pub car_number: u32,
+    /// `None` for a car that has no classified entry this weekend (e.g. a practice-only driver).
+    pub driver: Option<Driver>,
+    pub compound: Option<String>,
+    pub lap_start: Option<u32>,
+    pub lap_end: Option<u32>,
+    pub tyre_age_at_start: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Stints {
+    pub event: EventRef,
+    pub session: SessionKind,
+    /// By car number, then stint.
+    pub entries: Vec<Stint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct WeatherSample {
+    #[schemars(with = "String")]
+    pub time: Timestamp,
+    pub air_c: Option<f64>,
+    pub track_c: Option<f64>,
+    pub humidity_pct: Option<f64>,
+    pub pressure_hpa: Option<f64>,
+    pub rainfall: Option<bool>,
+    pub wind_speed_ms: Option<f64>,
+    pub wind_direction_deg: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Weather {
+    pub event: EventRef,
+    pub session: SessionKind,
+    /// About one sample per minute, oldest first.
+    pub samples: Vec<WeatherSample>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct RaceControlMessage {
+    #[schemars(with = "String")]
+    pub time: Timestamp,
+    pub lap: Option<u32>,
+    /// e.g. "Flag", "SafetyCar", "Drs", "CarEvent", "SessionStatus", "Other".
+    pub category: String,
+    pub flag: Option<String>,
+    pub scope: Option<String>,
+    pub sector: Option<u32>,
+    pub car_number: Option<u32>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct RaceControl {
+    pub event: EventRef,
+    pub session: SessionKind,
+    pub messages: Vec<RaceControlMessage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct StintPace {
+    pub stint: u32,
+    pub compound: Option<String>,
+    /// Clean laps used.
+    pub laps: u32,
+    pub median_ms: u64,
+    /// Lap-time change per lap of tyre age (ordinary least squares). Not fuel-corrected:
+    /// fuel burn makes laps faster, so true tyre degradation is larger than this.
+    /// `None` with fewer than 3 clean laps.
+    pub slope_ms_per_lap: Option<f64>,
+    /// Standard error of the slope.
+    pub slope_stderr_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct DriverPace {
+    pub driver: Driver,
+    pub laps_total: u32,
+    pub laps_clean: u32,
+    pub best_ms: Option<u64>,
+    pub median_ms: Option<u64>,
+    pub mean_ms: Option<u64>,
+    /// Sample standard deviation of clean laps.
+    pub stdev_ms: Option<f64>,
+    pub stints: Vec<StintPace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Pace {
+    pub event: EventRef,
+    pub session: SessionKind,
+    pub drivers: Vec<DriverPace>,
+    /// Median clean-lap time of the first driver minus the second (two drivers only).
+    pub median_delta_ms: Option<i64>,
+    /// How laps were filtered and what the numbers do not account for.
+    pub method: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]

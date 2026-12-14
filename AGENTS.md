@@ -29,6 +29,12 @@ output is for humans and can change.
   race name.
 - Drivers: a code (`VER`), id, number or surname.
 - Teams: an id (`red_bull`) or name.
+- Sessions (`--session`): `fp1`, `fp2`, `fp3`, `sprint-qualifying` (`sq`), `sprint`,
+  `qualifying` (`q`), `race` (default).
+
+**Analytics carry their method.** `f1 pace` returns `method` notes, sample sizes
+(`laps_clean`) and uncertainty (`stdev_ms`, `slope_stderr_ms`). Pass these on with the
+numbers. Slopes are not fuel-corrected.
 
 **Exit codes:**
 

@@ -13,6 +13,7 @@ pub const METHOD: &[&str] = &[
     "Gaps are measured at the timing line, from lap start times and lap durations, so they update once per lap. OpenF1 lap start times are approximate: gaps are good to about 0.2 s (Monza 2025: 19.03 s here against an official 19.21 s). Use `f1 gaps` for published intervals.",
     "An interval is omitted when running order and the latest crossings disagree, e.g. just after a pass or a pit stop.",
     "Pit stops count pit-out laps.",
+    "Map positions (interactive view only) are estimated from each car's lap and sector times along the path of the fastest lap; they are not measured positions.",
 ];
 
 /// How many race control messages a frame carries.
@@ -73,9 +74,90 @@ pub struct Replay {
     pub race_control: Vec<RaceControlMessage>,
     /// Oldest first.
     pub weather: Vec<WeatherSample>,
+    /// `None` when OpenF1 has no location data for the reference lap.
+    pub track: Option<Track>,
+}
+
+/// The path of one reference lap, used to draw the circuit and to place cars on it.
+pub struct Track {
+    /// (elapsed ms into the lap, x, y), in OpenF1's track units.
+    pub points: Vec<(u64, f64, f64)>,
+    pub lap_time_ms: u64,
+    pub sectors_ms: [Option<u64>; 3],
+}
+
+impl Track {
+    /// Point on the path at `ms` into the reference lap, interpolated linearly.
+    fn at(&self, ms: f64) -> Option<(f64, f64)> {
+        let i = self.points.partition_point(|p| (p.0 as f64) < ms);
+        let b = self.points.get(i).or(self.points.last())?;
+        let Some(a) = i.checked_sub(1).map(|k| self.points[k]) else {
+            return Some((b.1, b.2));
+        };
+        let span = b.0.saturating_sub(a.0) as f64;
+        let f = if span > 0.0 {
+            ((ms - a.0 as f64) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Some((a.1 + (b.1 - a.1) * f, a.2 + (b.2 - a.2) * f))
+    }
+
+    /// Where a car `ms` into a lap with these timings is on the reference path: the same
+    /// fraction of the same sector, else the same fraction of the lap.
+    fn place(&self, ms: u64, sectors: [Option<u64>; 3], lap_ms: Option<u64>) -> Option<(f64, f64)> {
+        let e = ms as f64;
+        let mine: Option<Vec<u64>> = sectors.iter().copied().collect();
+        let refs: Option<Vec<u64>> = self.sectors_ms.iter().copied().collect();
+        let at = match (mine, refs) {
+            (Some(m), Some(r)) => {
+                let (mut cm, mut cr) = (0.0, 0.0);
+                let mut out = r.iter().sum::<u64>() as f64;
+                for k in 0..3 {
+                    let (dm, dr) = (m[k] as f64, r[k] as f64);
+                    if e < cm + dm || k == 2 {
+                        let f = if dm > 0.0 {
+                            ((e - cm) / dm).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        };
+                        out = cr + f * dr;
+                        break;
+                    }
+                    cm += dm;
+                    cr += dr;
+                }
+                out
+            }
+            _ => (e / lap_ms? as f64).clamp(0.0, 1.0) * self.lap_time_ms as f64,
+        };
+        self.at(at)
+    }
 }
 
 impl Replay {
+    /// Estimated (car number, x, y) of every car on a lap at `t`: each car's time into its
+    /// lap, split by its own sector times, mapped onto the reference lap's path. Cars that
+    /// have not started or have stopped are left out.
+    pub fn car_positions(&self, t: Timestamp) -> Vec<(u32, f64, f64)> {
+        let Some(track) = &self.track else {
+            return Vec::new();
+        };
+        self.cars
+            .iter()
+            .filter_map(|c| {
+                let lap = c.laps.get(c.completed(t))?;
+                let ms = (t - lap.start?).as_millis();
+                if ms < 0 {
+                    return None;
+                }
+                let sectors = [lap.sector1_ms, lap.sector2_ms, lap.sector3_ms];
+                let (x, y) = track.place(ms as u64, sectors, lap.time_ms)?;
+                Some((c.number, x, y))
+            })
+            .collect()
+    }
+
     /// Start of lap 1 (the earliest lap start).
     pub fn start(&self) -> Option<Timestamp> {
         self.cars.iter().filter_map(|c| c.laps.first()?.start).min()
@@ -269,7 +351,39 @@ mod tests {
             positions: vec![(ts(0), 1, 1), (ts(0), 2, 2), (ts(0), 3, 3)],
             race_control: Vec::new(),
             weather: Vec::new(),
+            track: None,
         }
+    }
+
+    #[test]
+    fn places_cars_by_sector_fraction() {
+        // A fake 4 s square lap; sectors of 1, 1 and 2 s.
+        let track = Track {
+            points: vec![
+                (0, 0.0, 0.0),
+                (1000, 10.0, 0.0),
+                (2000, 10.0, 10.0),
+                (3000, 0.0, 10.0),
+                (4000, 0.0, 0.0),
+            ],
+            lap_time_ms: 4000,
+            sectors_ms: [Some(1000), Some(1000), Some(2000)],
+        };
+        // A car at half speed, halfway through its sector 2.
+        let s = [Some(2000), Some(2000), Some(4000)];
+        assert_eq!(track.place(3000, s, Some(8000)), Some((10.0, 5.0)));
+        // Without sectors: the same fraction of the lap.
+        assert_eq!(track.place(6000, [None; 3], Some(8000)), Some((0.0, 10.0)));
+        // Past the end of the lap: held at the line.
+        assert_eq!(track.place(9000, [None; 3], Some(8000)), Some((0.0, 0.0)));
+        assert_eq!(track.place(1000, [None; 3], None), None);
+
+        // In a replay: cars on a lap are placed, the rest are left out.
+        let mut r = replay();
+        r.track = Some(track);
+        let at = r.car_positions(ts(50));
+        assert_eq!(at.len(), 3);
+        assert!(r.car_positions(ts(-10)).is_empty());
     }
 
     #[test]

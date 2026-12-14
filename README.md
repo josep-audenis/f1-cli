@@ -51,7 +51,7 @@ Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v
 | `f1 sectors D1 [D2 ...] [-e EVENT] [--session S]` | Best sectors, ideal lap (sum of best sectors) and speed trap; two drivers add a delta row (2023 onwards) |
 | `f1 gaps D1 [D2 ...] [-e EVENT] [--session S]` | Gap to the leader and to the car ahead at the end of every lap, with race position (races and sprints, 2023 onwards) |
 | `f1 dashboard` | One screen: the next weekend's sessions in local time with a countdown, the last race's top 10, and both championships. Interactive; needs a terminal |
-| `f1 replay [EVENT] [--session S] [--lap N]` | Replay a race or sprint in the terminal: timing tower, gaps, tyres, pit stops, race control, weather. With `--lap N`, `-f json`/`csv` or piped output, prints the state after lap N (or the finish) instead (2023 onwards) |
+| `f1 replay [EVENT] [--session S] [--lap N]` | Replay a race or sprint in the terminal: timing tower, gaps, tyres, pit stops, a track map with estimated car positions, race control, weather. With `--lap N`, `-f json`/`csv` or piped output, prints the state after lap N (or the finish) instead (2023 onwards) |
 | `f1 overtakes [EVENT] [--session S] [--driver D]` | Overtakes in a race or sprint with made/lost counts per driver; includes position changes from pit stops and penalties (2023 onwards) |
 | `f1 pitstops [EVENT] [-s YEAR]` | Pit stops and their durations (2011 onwards) |
 | `f1 cache status` / `f1 cache clear` | Inspect or clear the local cache |

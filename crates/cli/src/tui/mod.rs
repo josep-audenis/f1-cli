@@ -11,9 +11,11 @@ use f1_cli_engine::replay::Replay;
 use jiff::{SignedDuration, Timestamp};
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
+use ratatui::symbols::Marker;
 use ratatui::text::Line;
+use ratatui::widgets::canvas::{Canvas, Points};
 use ratatui::widgets::{Block, Paragraph, Row, Table, TableState};
 
 use crate::commands::tower_cells;
@@ -22,6 +24,37 @@ use crate::output::{duration_ms, opt};
 /// Playback speeds, in times real time.
 const SPEEDS: [u32; 7] = [1, 2, 5, 10, 20, 50, 100];
 const DEFAULT_SPEED: usize = 3;
+
+/// What the map panel draws: the reference lap's path and labelled car dots.
+pub struct Map {
+    pub outline: Vec<(f64, f64)>,
+    /// (label, x, y, selected).
+    pub cars: Vec<(String, f64, f64, bool)>,
+}
+
+/// The map for a frame: estimated car positions, labelled with driver codes.
+fn map(r: &Replay, fr: &ReplayFrame, outline: &[(f64, f64)], selected: usize) -> Option<Map> {
+    if outline.is_empty() {
+        return None;
+    }
+    let chosen = fr.cars.get(selected).map(|c| c.car_number);
+    let cars = r
+        .car_positions(fr.time)
+        .into_iter()
+        .map(|(n, x, y)| {
+            let label = fr
+                .cars
+                .iter()
+                .find(|c| c.car_number == n)
+                .map_or_else(|| format!("#{n}"), |c| tower_cells(c)[1].clone());
+            (label, x, y, chosen == Some(n))
+        })
+        .collect();
+    Some(Map {
+        outline: outline.to_vec(),
+        cars,
+    })
+}
 
 pub struct View {
     pub time: Timestamp,
@@ -40,11 +73,17 @@ pub fn run(r: &Replay) -> Result<()> {
         paused: false,
         selected: 0,
     };
+    let outline: Vec<(f64, f64)> = r
+        .track
+        .iter()
+        .flat_map(|t| t.points.iter().map(|p| (p.1, p.2)))
+        .collect();
     let mut term = ratatui::init();
     let mut last = Instant::now();
     let out = loop {
         let frame = r.frame(v.time, false);
-        if let Err(e) = term.draw(|f| draw(f, &frame, &v)) {
+        let m = map(r, &frame, &outline, v.selected);
+        if let Err(e) = term.draw(|f| draw(f, &frame, m.as_ref(), &v)) {
             break Err(e.into());
         }
         match event::poll(Duration::from_millis(100)) {
@@ -89,7 +128,60 @@ pub fn run(r: &Replay) -> Result<()> {
     out
 }
 
-pub fn draw(f: &mut Frame, fr: &ReplayFrame, v: &View) {
+/// Bounds padded by 5% and widened so the track keeps its shape: a terminal cell is about
+/// twice as tall as it is wide.
+fn bounds(pts: &[(f64, f64)], area: Rect) -> ([f64; 2], [f64; 2]) {
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for &(x, y) in pts {
+        (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+    }
+    let (w, h) = ((x1 - x0).max(1.0) * 1.1, (y1 - y0).max(1.0) * 1.1);
+    let (cols, rows) = (area.width.max(1) as f64, area.height.max(1) as f64 * 2.0);
+    // Units per cell-width needed on each axis; use the larger for both.
+    let unit = (w / cols).max(h / rows);
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    (
+        [cx - unit * cols / 2.0, cx + unit * cols / 2.0],
+        [cy - unit * rows / 2.0, cy + unit * rows / 2.0],
+    )
+}
+
+fn draw_map(f: &mut Frame, area: Rect, m: Option<&Map>) {
+    let block = Block::bordered().title(" Track (estimated positions) ");
+    let Some(m) = m else {
+        f.render_widget(
+            Paragraph::new("No location data for this session.").block(block),
+            area,
+        );
+        return;
+    };
+    let (xb, yb) = bounds(&m.outline, block.inner(area));
+    f.render_widget(
+        Canvas::default()
+            .block(block)
+            .marker(Marker::Braille)
+            .x_bounds(xb)
+            .y_bounds(yb)
+            .paint(|ctx| {
+                ctx.draw(&Points {
+                    coords: &m.outline,
+                    color: ratatui::style::Color::DarkGray,
+                });
+                ctx.layer();
+                for (label, x, y, chosen) in &m.cars {
+                    let style = if *chosen {
+                        Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+                    } else {
+                        Style::new()
+                    };
+                    ctx.print(*x, *y, Line::styled(label.clone(), style));
+                }
+            }),
+        area,
+    );
+}
+
+pub fn draw(f: &mut Frame, fr: &ReplayFrame, m: Option<&Map>, v: &View) {
     let [head, body, foot] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
@@ -139,7 +231,13 @@ pub fn draw(f: &mut Frame, fr: &ReplayFrame, v: &View) {
     let mut state = TableState::default().with_selected(Some(v.selected));
     f.render_stateful_widget(table, tower, &mut state);
 
-    let [rc, weather] = Layout::vertical([Constraint::Min(3), Constraint::Length(5)]).areas(side);
+    let [track, rc, weather] = Layout::vertical([
+        Constraint::Min(8),
+        Constraint::Length(8),
+        Constraint::Length(5),
+    ])
+    .areas(side);
+    draw_map(f, track, m);
     let lines: Vec<Line> = fr
         .race_control
         .iter()
@@ -234,14 +332,32 @@ mod tests {
 
     #[test]
     fn draws_tower_header_and_keys() {
-        let mut t = Terminal::new(TestBackend::new(110, 12)).unwrap();
+        let mut t = Terminal::new(TestBackend::new(110, 26)).unwrap();
         let v = View {
             time: frame().time,
             speed: DEFAULT_SPEED,
             paused: true,
             selected: 1,
         };
-        t.draw(|f| draw(f, &frame(), &v)).unwrap();
+        // A fake square track with two cars on it.
+        let m = Map {
+            outline: (0..40)
+                .map(|i| {
+                    let k = i as f64 / 10.0;
+                    match i / 10 {
+                        0 => (k * 100.0, 0.0),
+                        1 => (100.0, (k - 1.0) * 100.0),
+                        2 => ((3.0 - k) * 100.0, 100.0),
+                        _ => (0.0, (4.0 - k) * 100.0),
+                    }
+                })
+                .collect(),
+            cars: vec![
+                ("#98".into(), 100.0, 50.0, false),
+                ("#99".into(), 0.0, 50.0, true),
+            ],
+        };
+        t.draw(|f| draw(f, &frame(), Some(&m), &v)).unwrap();
         insta::assert_snapshot!(t.backend().to_string());
     }
 }

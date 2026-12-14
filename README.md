@@ -86,6 +86,7 @@ F1_FORMAT=json f1 driver NOR
 **Formats:**
 
 - `--format table` is the default. It is meant for humans and its layout may change.
+  `laps`, `gaps` and `telemetry` add sparkline charts (`▁▂▃▄▅▆▇█`) in table output only.
 - `--format json` and `--format csv` are stable contracts.
 
 **The JSON envelope.** Every JSON output is a single object:

@@ -4,7 +4,10 @@ use anyhow::Result;
 use f1_cli_engine::model::*;
 use f1_cli_engine::{Engine, EventSel, SeasonSel};
 
-use crate::output::{Report, Section, col, csv_only, duration_ms, local_time, num, opt, points};
+use crate::output::{
+    Report, SPARK_WIDTH, Section, col, csv_only, duration_ms, local_time, num, opt, points,
+    sparklines,
+};
 
 fn event_sel(e: &Option<String>) -> EventSel {
     e.as_deref()
@@ -703,6 +706,22 @@ pub fn laps(
         cols,
         rows,
     ));
+    // Cap at 107% of the best lap so pit and safety car laps do not flatten the rest.
+    if let Some(best) = l.laps.iter().filter_map(|x| x.time_ms).min() {
+        let cap = best as f64 * 1.07;
+        let pts: Vec<_> = l
+            .laps
+            .iter()
+            .filter_map(|x| Some((x.lap as f64, (x.time_ms? as f64).min(cap))))
+            .collect();
+        r.sections.push(Section::kv(
+            None,
+            vec![(
+                "Lap times (up = slower, capped at 107%)",
+                sparklines(&[pts], SPARK_WIDTH).remove(0),
+            )],
+        ));
+    }
     r.csv = Some(0);
     Ok(r)
 }
@@ -825,6 +844,39 @@ pub fn telemetry(
         .map(csv_only)
         .collect(),
         rows,
+    ));
+    let code = |x: &LapTrace| opt(x.driver.code.clone());
+    let speed: Vec<Vec<(f64, f64)>> = traces
+        .iter()
+        .map(|x| {
+            x.samples
+                .iter()
+                .filter_map(|s| Some((s.distance_m, s.speed_kph?)))
+                .collect()
+        })
+        .collect();
+    let mut charts: Vec<Vec<String>> = traces
+        .iter()
+        .zip(sparklines(&speed, SPARK_WIDTH))
+        .map(|(x, line)| vec![code(x), "Speed".into(), line])
+        .collect();
+    if let Some(vs) = &t.vs {
+        let pts: Vec<_> = t
+            .lap
+            .samples
+            .iter()
+            .filter_map(|s| Some((s.distance_m, s.delta_ms? as f64)))
+            .collect();
+        charts.push(vec![
+            code(&t.lap),
+            format!("Delta to {} (up = gaining)", code(vs)),
+            sparklines(&[pts], SPARK_WIDTH).remove(0),
+        ]);
+    }
+    r.sections.push(Section::table(
+        Some("By distance".into()),
+        vec![col("code", "Code"), col("trace", "Trace"), col("chart", "")],
+        charts,
     ));
     r.csv = Some(1);
     Ok(r)
@@ -1311,6 +1363,27 @@ pub fn gaps(
             csv_only("interval_ms"),
         ],
         rows.into_iter().map(|x| x.2).collect(),
+    ));
+    let series: Vec<Vec<(f64, f64)>> = g
+        .drivers
+        .iter()
+        .map(|d| {
+            d.laps
+                .iter()
+                .filter_map(|l| Some((l.lap as f64, l.gap_to_leader_ms? as f64)))
+                .collect()
+        })
+        .collect();
+    let charts = g
+        .drivers
+        .iter()
+        .zip(sparklines(&series, SPARK_WIDTH))
+        .map(|(d, line)| vec![opt(d.driver.code.clone()), line])
+        .collect();
+    r.sections.push(Section::table(
+        Some("Gap to leader by lap (up = further behind)".into()),
+        vec![col("code", "Code"), col("chart", "")],
+        charts,
     ));
     r.csv = Some(0);
     Ok(r)

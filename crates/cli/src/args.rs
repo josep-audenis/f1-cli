@@ -1,0 +1,203 @@
+//! Command-line definition. Also the source of `f1 schema --commands`.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use f1_cli_engine::SeasonSel;
+
+pub const DATA_NOTICE: &str = "\
+Data: Jolpica F1 (https://github.com/jolpica/jolpica-f1) and OpenF1 (https://openf1.org),
+CC BY-NC-SA 4.0, non-commercial use.
+Unofficial project, not associated with the Formula 1 companies. F1 and FORMULA 1 are
+trademarks of Formula One Licensing B.V.";
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "f1",
+    version,
+    about = "Formula 1 data in your terminal: schedule, results, standings",
+    long_about = "Formula 1 data in your terminal: schedule, results and standings, as tables \
+                  for humans or as versioned JSON / CSV for scripts and AI agents.\n\n\
+                  Agents: use --format json and see `f1 schema --commands`.",
+    after_help = DATA_NOTICE,
+    propagate_version = true
+)]
+pub struct Cli {
+    #[command(flatten)]
+    pub global: Global,
+    #[command(subcommand)]
+    pub command: Cmd,
+}
+
+#[derive(Debug, Args)]
+pub struct Global {
+    /// Output format. Table is for humans; json and csv are stable contracts.
+    #[arg(short, long, global = true, value_enum, env = "F1_FORMAT", default_value_t = Format::Table)]
+    pub format: Format,
+
+    /// Never use the network; fail with exit code 5 when data is not cached.
+    #[arg(long, global = true, env = "F1_OFFLINE")]
+    pub offline: bool,
+
+    /// Ignore cache freshness and re-fetch.
+    #[arg(long, global = true, conflicts_with = "offline")]
+    pub refresh: bool,
+
+    /// Disable colours (also honoured: NO_COLOR, non-terminal output).
+    #[arg(long, global = true)]
+    pub no_color: bool,
+
+    /// Cache directory [default: platform cache dir].
+    #[arg(long, global = true, env = "F1_CACHE_DIR", value_name = "PATH")]
+    pub cache_dir: Option<PathBuf>,
+
+    /// More diagnostics on stderr (-v info, -vv debug, -vvv trace).
+    #[arg(short, long, global = true, action = clap::ArgAction::Count)]
+    pub verbose: u8,
+
+    /// Only errors on stderr.
+    #[arg(short, long, global = true, conflicts_with = "verbose")]
+    pub quiet: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Format {
+    Table,
+    Json,
+    Csv,
+}
+
+#[derive(Debug, Args)]
+pub struct SeasonArg {
+    /// Season year, or "current" [default depends on the command].
+    #[arg(short, long, value_name = "YEAR", value_parser = parse_season)]
+    pub season: Option<SeasonSel>,
+}
+
+impl SeasonArg {
+    pub fn sel(&self) -> SeasonSel {
+        self.season.unwrap_or(SeasonSel::Default)
+    }
+}
+
+fn parse_season(s: &str) -> Result<SeasonSel, String> {
+    if s.eq_ignore_ascii_case("current") {
+        return Ok(SeasonSel::Current);
+    }
+    match s.parse::<u16>() {
+        Ok(y) if (1950..=2100).contains(&y) => Ok(SeasonSel::Year(y)),
+        _ => Err(format!(
+            "expected a year from 1950 or \"current\", got {s:?}"
+        )),
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Cmd {
+    /// Next event and its session times, in local time.
+    Next,
+
+    /// Season schedule [default season: current year].
+    Calendar {
+        #[command(flatten)]
+        season: SeasonArg,
+    },
+
+    /// Drivers' (or constructors') championship standings.
+    #[command(
+        after_help = "Examples:\n  f1 standings\n  f1 standings --constructors --season 2010\n  f1 standings -s 2025 --round 10 -f json"
+    )]
+    Standings {
+        /// Constructors' championship instead of drivers'.
+        #[arg(short, long)]
+        constructors: bool,
+        #[command(flatten)]
+        season: SeasonArg,
+        /// Standings after this round [default: latest].
+        #[arg(short, long)]
+        round: Option<u8>,
+    },
+
+    /// Race (or sprint) classification.
+    #[command(
+        after_help = "EVENT: round number, last, next, circuit id, place, country or race name.\n\nExamples:\n  f1 results\n  f1 results monaco --season 2010\n  f1 results china -s 2025 --sprint -f csv"
+    )]
+    Results {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        /// Sprint race instead of the grand prix.
+        #[arg(long)]
+        sprint: bool,
+    },
+
+    /// Qualifying classification with Q1/Q2/Q3 times.
+    #[command(
+        after_help = "Examples:\n  f1 qualifying monaco -s 2010\n  f1 qualifying china -s 2025 --sprint   (sprint qualifying, 2023 onwards)"
+    )]
+    Qualifying {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        /// Sprint qualifying (SQ1/SQ2/SQ3) instead of grand prix qualifying.
+        #[arg(long)]
+        sprint: bool,
+    },
+
+    /// Driver profile and season summary.
+    #[command(after_help = "DRIVER: code (NOR), id (norris), number, surname or name.")]
+    Driver {
+        driver: String,
+        #[command(flatten)]
+        season: SeasonArg,
+    },
+
+    /// Constructor profile, season summary and drivers.
+    Team {
+        /// Constructor id (ferrari, red_bull) or name.
+        team: String,
+        #[command(flatten)]
+        season: SeasonArg,
+    },
+
+    /// Circuit information and every race winner there.
+    Circuit {
+        /// Circuit id (monza), place, country or name.
+        circuit: String,
+    },
+
+    /// Inspect or clear the local cache.
+    Cache {
+        #[command(subcommand)]
+        action: CacheCmd,
+    },
+
+    /// JSON Schemas of outputs, or the full command tree (always JSON).
+    Schema {
+        /// Output kind, e.g. "standings.drivers". Omit to list kinds.
+        kind: Option<String>,
+        /// Print the command tree (commands, flags, values, output kinds) instead.
+        #[arg(long, conflicts_with = "kind")]
+        commands: bool,
+    },
+
+    /// Shell completion script.
+    Completions { shell: clap_complete::Shell },
+
+    /// Version, data sources, licences and cache location.
+    About,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CacheCmd {
+    /// Entries, size and age per provider.
+    Status,
+    /// Delete cached data.
+    Clear {
+        /// Only this provider (e.g. jolpica).
+        #[arg(long)]
+        provider: Option<String>,
+    },
+}

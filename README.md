@@ -1,1 +1,178 @@
-# f1-cli
+# f1
+
+An open-source, local-first Formula 1 toolkit for the terminal. It covers the schedule,
+results, qualifying, standings and driver, team and circuit history back to 1950. You get
+readable tables, or stable JSON/CSV for scripts and AI agents.
+
+```console
+$ f1 results monaco --season 2010
+2010 Monaco Grand Prix · Round 6 · Race
+ Pos   No   Code   Driver               Team          Grid   Laps   Time/Status   Pts   Fastest lap
+───── ──── ────── ──────────────────── ───────────── ────── ────── ───────────── ───── ─────────────
+   1    6   WEB    Mark Webber          Red Bull         1     78   1:50:13.355    25
+   2    5   VET    Sebastian Vettel     Red Bull         3     78   +0.448         18   1:15.192
+   ...
+```
+
+> **Status: pre-release (v0.1 in development).** The project name is provisional.
+> Telemetry analytics, historical replays and strategy simulation are planned.
+
+## Install
+
+From source, with Rust 1.88 or newer:
+
+```sh
+cargo install f1-cli   # once published; until then:
+cargo install --git https://github.com/josep-audenis/f1-cli f1-cli
+```
+
+Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v0.1.0.
+
+## Commands
+
+| Command | What it shows |
+|---|---|
+| `f1 next` | The next event and its session times, in your local time |
+| `f1 calendar [-s YEAR]` | The season schedule (sprint weekends marked) |
+| `f1 standings [-c] [-s YEAR] [-r ROUND]` | Drivers' or constructors' (`-c`) championship |
+| `f1 results [EVENT] [-s YEAR] [--sprint]` | Race or sprint classification |
+| `f1 qualifying [EVENT] [-s YEAR] [--sprint]` | Q1/Q2/Q3 times, or SQ1/SQ2/SQ3 with `--sprint` (2023 onwards) |
+| `f1 driver DRIVER [-s YEAR]` | Driver profile and season summary |
+| `f1 team TEAM [-s YEAR]` | Constructor profile, season summary, drivers |
+| `f1 circuit CIRCUIT` | Circuit information and every winner there |
+| `f1 cache status` / `f1 cache clear` | Inspect or clear the local cache |
+| `f1 schema [KIND]` / `f1 schema --commands` | JSON Schemas of outputs and the command tree |
+| `f1 completions SHELL` | Shell completion script (bash, zsh, fish, powershell, elvish) |
+| `f1 about` | Version, data sources, licences, cache location |
+
+**Selectors:**
+
+- **`EVENT`**: a round number, `last`, `next`, a circuit id (`monza`), a place, a country
+  or part of the race name.
+- **`DRIVER`**: a code (`VER`), id (`max_verstappen`), permanent number, surname or name.
+- **`TEAM`**: a constructor id (`red_bull`) or name.
+
+Matching is case- and accent-insensitive, and exact matches win. If a selector matches
+several things, the command fails and lists them, for example `f1 results usa -s 2025`
+matches Miami, Austin and Las Vegas.
+
+**Defaults:**
+
+- Without `--season`, commands use the latest season with a completed race. `calendar`
+  uses the current year instead.
+- Without `EVENT`, commands use the latest completed event.
+
+## Output for scripts and agents
+
+```sh
+f1 standings -f json | jq '.data.entries[] | {code: .driver.code, points}'
+f1 results monza -s 2025 -f csv > monza.csv
+F1_FORMAT=json f1 driver NOR
+```
+
+**Formats:**
+
+- `--format table` is the default. It is meant for humans and its layout may change.
+- `--format json` and `--format csv` are stable contracts.
+
+**The JSON envelope.** Every JSON output is a single object:
+
+```json
+{ "schema": "f1/<kind>@<major>", "meta": { "resolved": [], "sources": [], "generated_at": "", "tool_version": "", "notice": "" }, "data": {} }
+```
+
+- `schema` names the payload type and its major version. Breaking changes bump the
+  version, and new fields may appear at any time.
+- `meta.resolved` shows how defaults and selectors were resolved, for example
+  `season = 2026 (default)`.
+- `meta.sources` lists every provider document used, with its fetch time and whether it
+  came from the cache or was stale.
+- `f1 schema <kind>` prints the JSON Schema for each payload.
+
+**Value conventions:**
+
+- Numbers are JSON numbers.
+- Durations are integer milliseconds (`*_ms`).
+- Timestamps are RFC 3339 UTC.
+- Missing values are `null`.
+
+**CSV.** One row per item, with a header row. Some columns are CSV-only (ids, raw status,
+milliseconds). Commands without a tabular form reject `-f csv` with exit code 2.
+
+**Streams:**
+
+- stdout carries only the requested data.
+- Diagnostics go to stderr (`-v`, `-vv` for more; `-q` for errors only).
+- With `-f json`, errors are also JSON on stderr: `{"error": {"code", "message", "exit_code", "candidates"?}}`.
+
+**Colour.** No ANSI codes when stdout is not a terminal, when `NO_COLOR` is set, or with
+`--no-color`.
+
+**Exit codes:**
+
+| Code | Meaning |
+|---|---|
+| 0 | Success. Empty data is not an error. |
+| 1 | Internal error (a bug) |
+| 2 | Usage error |
+| 3 | Selector not found or ambiguous |
+| 4 | Provider or network error |
+| 5 | `--offline` and the data is not cached |
+| 6 | Data not available (e.g. a race not run yet, or outside provider coverage) |
+
+## Caching and offline use
+
+Responses are cached as plain JSON files in your platform cache directory. `f1 about`
+shows the path, and `--cache-dir` / `F1_CACHE_DIR` override it.
+
+**How long entries stay fresh:**
+
+- Past seasons are reused for 30 days.
+- The current season is re-fetched after 1 hour.
+
+**Flags and failures:**
+
+- `--offline` never touches the network.
+- `--refresh` forces a re-fetch.
+- If a provider is down, cached data is served with a warning on stderr.
+
+The client stays below provider rate limits and sends an identifying User-Agent.
+
+## Data sources and licence
+
+- [Jolpica F1](https://github.com/jolpica/jolpica-f1) provides schedule, results and
+  standings from 1950 onwards.
+- [OpenF1](https://openf1.org) provides sprint qualifying from 2023 onwards. Its drivers
+  and teams are mapped to Jolpica's ids by car number.
+- Both licence their data **CC BY-NC-SA 4.0**, for **non-commercial use**. Data you fetch
+  or export with this tool stays under those terms.
+- The tool queries providers directly from your machine. There is no server.
+
+The code is MIT-licensed (see [LICENSE](LICENSE)). Recorded test fixtures under
+`fixtures/` are provider data and carry their own notice.
+
+## Disclaimer
+
+This is an unofficial project. It is not associated in any way with the Formula 1
+companies. F1, FORMULA ONE, FORMULA 1, FIA FORMULA ONE WORLD CHAMPIONSHIP, GRAND PRIX and
+related marks are trademarks of Formula One Licensing B.V.
+
+## Development
+
+```sh
+cargo test --workspace     # offline: fixtures + local mock servers, never the real APIs
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+The workspace has two crates:
+
+- `crates/engine` (`f1-cli-engine`): data, providers, cache and selector resolution. No
+  terminal code.
+- `crates/cli` (`f1-cli`, binary `f1`): argument parsing and output.
+
+Fixtures are recorded by running the CLI against the real API with the fixture directory
+as its cache. Tests pin the clock, so their results do not depend on the date:
+
+```sh
+F1_CACHE_DIR=fixtures F1_NOW=2026-12-14T12:00:00Z f1 results monaco -s 2010
+```

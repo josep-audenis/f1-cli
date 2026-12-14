@@ -1,0 +1,219 @@
+//! `f1 schema`: JSON Schemas generated from the output types, and the command tree.
+
+use clap::CommandFactory;
+use f1_cli_engine::cache::{CacheStatus, ClearReport};
+use f1_cli_engine::model::*;
+use schemars::{JsonSchema, Schema, schema_for};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::args::Cli;
+use crate::output::{Envelope, schema_id};
+
+pub struct Kind {
+    pub name: &'static str,
+    pub command: &'static str,
+    pub description: &'static str,
+    pub schema: fn() -> Schema,
+}
+
+/// Version, sources and licences (`f1 about`).
+#[derive(Serialize, JsonSchema)]
+pub struct About {
+    pub name: String,
+    pub version: String,
+    pub cache_dir: Option<String>,
+    pub sources: Vec<DataSource>,
+    pub disclaimer: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DataSource {
+    pub provider: String,
+    pub name: String,
+    pub url: String,
+    pub license: String,
+    pub coverage: String,
+}
+
+pub const KINDS: &[Kind] = &[
+    Kind {
+        name: "next",
+        command: "f1 next",
+        description: "Next event (or null) with its sessions",
+        schema: || schema_for!(Envelope<Option<Event>>),
+    },
+    Kind {
+        name: "calendar",
+        command: "f1 calendar",
+        description: "Season schedule",
+        schema: || schema_for!(Envelope<Calendar>),
+    },
+    Kind {
+        name: "standings.drivers",
+        command: "f1 standings",
+        description: "Drivers' championship",
+        schema: || schema_for!(Envelope<DriverStandings>),
+    },
+    Kind {
+        name: "standings.constructors",
+        command: "f1 standings --constructors",
+        description: "Constructors' championship",
+        schema: || schema_for!(Envelope<ConstructorStandings>),
+    },
+    Kind {
+        name: "results",
+        command: "f1 results",
+        description: "Race or sprint classification",
+        schema: || schema_for!(Envelope<RaceResults>),
+    },
+    Kind {
+        name: "qualifying",
+        command: "f1 qualifying",
+        description: "Qualifying classification",
+        schema: || schema_for!(Envelope<QualifyingResults>),
+    },
+    Kind {
+        name: "driver",
+        command: "f1 driver",
+        description: "Driver profile and season summary",
+        schema: || schema_for!(Envelope<DriverProfile>),
+    },
+    Kind {
+        name: "team",
+        command: "f1 team",
+        description: "Constructor profile, season summary, drivers",
+        schema: || schema_for!(Envelope<TeamProfile>),
+    },
+    Kind {
+        name: "circuit",
+        command: "f1 circuit",
+        description: "Circuit and its race winners",
+        schema: || schema_for!(Envelope<CircuitProfile>),
+    },
+    Kind {
+        name: "cache.status",
+        command: "f1 cache status",
+        description: "Cache contents per provider",
+        schema: || schema_for!(Envelope<CacheStatus>),
+    },
+    Kind {
+        name: "cache.clear",
+        command: "f1 cache clear",
+        description: "What was deleted",
+        schema: || schema_for!(Envelope<ClearReport>),
+    },
+    Kind {
+        name: "about",
+        command: "f1 about",
+        description: "Version, data sources, licences",
+        schema: || schema_for!(Envelope<About>),
+    },
+];
+
+pub fn list() -> Value {
+    json!({
+        "kinds": KINDS.iter().map(|k| json!({
+            "kind": k.name,
+            "schema": schema_id(k.name),
+            "command": k.command,
+            "description": k.description,
+        })).collect::<Vec<_>>()
+    })
+}
+
+pub fn get(name: &str) -> Option<Value> {
+    let k = KINDS.iter().find(|k| k.name == name)?;
+    let mut s = serde_json::to_value((k.schema)()).ok()?;
+    if let Some(o) = s.as_object_mut() {
+        o.insert("$id".into(), json!(schema_id(k.name)));
+    }
+    Some(s)
+}
+
+fn kinds_for(path: &str) -> Vec<&'static str> {
+    KINDS
+        .iter()
+        .filter(|k| {
+            let cmd = k.command.split(" --").next().unwrap_or(k.command);
+            cmd == path
+        })
+        .map(|k| k.name)
+        .collect()
+}
+
+/// The whole CLI as data: commands, arguments, accepted values, output kinds.
+pub fn commands() -> Value {
+    fn walk(c: &clap::Command, path: &str) -> Value {
+        let args: Vec<Value> = c
+            .get_arguments()
+            .filter(|a| !a.is_hide_set() && a.get_id() != "help" && a.get_id() != "version")
+            .map(|a| {
+                json!({
+                    "name": a.get_id().as_str(),
+                    "long": a.get_long().map(|l| format!("--{l}")),
+                    "short": a.get_short().map(|s| format!("-{s}")),
+                    "positional": a.is_positional(),
+                    "required": a.is_required_set(),
+                    "global": a.is_global_set(),
+                    "takes_value": a.get_action().takes_values(),
+                    "values": a.get_possible_values().iter().map(|v| v.get_name().to_owned()).collect::<Vec<_>>(),
+                    "default": a.get_default_values().iter().map(|v| v.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+                    "env": a.get_env().map(|e| e.to_string_lossy().into_owned()),
+                    "help": a.get_help().map(|h| h.to_string()),
+                })
+            })
+            .collect();
+        let subs: Vec<Value> = c
+            .get_subcommands()
+            .filter(|s| s.get_name() != "help")
+            .map(|s| walk(s, &format!("{path} {}", s.get_name())))
+            .collect();
+        json!({
+            "command": path,
+            "about": c.get_about().map(|a| a.to_string()),
+            "output_kinds": kinds_for(path),
+            "args": args,
+            "subcommands": subs,
+        })
+    }
+    let mut v = walk(&Cli::command(), "f1");
+    if let Some(o) = v.as_object_mut() {
+        o.insert("format".into(), json!("f1/commands@1"));
+        o.insert(
+            "exit_codes".into(),
+            json!({
+                "0": "success (empty data is not an error)",
+                "1": "internal error (bug)",
+                "2": "usage error",
+                "3": "selector not found or ambiguous",
+                "4": "provider or network error",
+                "5": "offline and not cached",
+                "6": "data not available"
+            }),
+        );
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_has_a_schema_and_a_command() {
+        for k in KINDS {
+            let s = get(k.name).unwrap();
+            assert_eq!(s["$id"], schema_id(k.name));
+            assert!(s["properties"]["data"].is_object(), "{}", k.name);
+        }
+        let tree = commands().to_string();
+        for k in KINDS {
+            assert!(
+                tree.contains(&format!("\"{}\"", k.name)),
+                "{} not linked to a command",
+                k.name
+            );
+        }
+    }
+}

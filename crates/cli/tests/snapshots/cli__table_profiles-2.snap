@@ -1,0 +1,21 @@
+---
+source: crates/cli/tests/cli.rs
+expression: "ok(&[\"team\", \"red bull\", \"-s\", \"2025\"])"
+---
+Red Bull
+ Id           red_bull                                      
+ Nationality  Austrian                                      
+ Info         https://en.wikipedia.org/wiki/Red_Bull_Racing 
+ Season       2025                                          
+ Position     3                                             
+ Points       451                                           
+ Wins         8                                             
+
+2025 drivers
+ Code   Driver           Id               Nationality   
+────── ──────────────── ──────────────── ───────────────
+ IWA    Ayumu Iwasa      ayumu_iwasa      Japanese      
+ LAW    Liam Lawson      lawson           New Zealander 
+ LIN    Arvid Lindblad   arvid_lindblad   British       
+ TSU    Yuki Tsunoda     tsunoda          Japanese      
+ VER    Max Verstappen   max_verstappen   Dutch

@@ -1,0 +1,5 @@
+---
+source: crates/cli/tests/cli.rs
+expression: "ok(&[\"next\"])"
+---
+No upcoming event is published yet.

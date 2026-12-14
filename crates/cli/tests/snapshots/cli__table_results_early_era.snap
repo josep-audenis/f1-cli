@@ -1,0 +1,42 @@
+---
+source: crates/cli/tests/cli.rs
+expression: "ok(&[\"results\", \"1\", \"-s\", \"1955\"])"
+---
+1955 Argentine Grand Prix · Round 1 · Race
+ Pos   No   Code   Driver                  Team       Grid   Laps   Time/Status     Pts    Fastest lap 
+───── ──── ────── ─────────────────────── ────────── ────── ────── ─────────────── ────── ─────────────
+   1    2          Juan Fangio             Mercedes      3     96   3:00:38.600        9               
+   2   12          Nino Farina             Ferrari       1     96   +1:29.600          2               
+   2   12          José Froilán González   Ferrari       1     96   +1:29.600          2               
+   2   12          Maurice Trintignant     Ferrari       1     96   +1:29.600          2               
+   3   10          Umberto Maglioli        Ferrari       5     94   +2 Laps         1.33               
+   3   10          Nino Farina             Ferrari       5     94   +2 Laps         1.33               
+   3   10          Maurice Trintignant     Ferrari       5     94   +2 Laps         1.33               
+   4    8          Hans Herrmann           Mercedes     10     94   +2 Laps            1               
+   4    8          Stirling Moss           Mercedes     10     94   +2 Laps            1               
+   4    8          Karl Kling              Mercedes     10     94   +2 Laps            1               
+   5   18          Roberto Mieres          Maserati     16     91   +5 Laps            2               
+   6   28          Harry Schell            Maserati      7     88   +8 Laps            0               
+   6   28          Jean Behra              Maserati      7     88   +8 Laps            0               
+   7   22          Harry Schell            Maserati     18     83   +13 Laps           0               
+   7   22          Luigi Musso             Maserati     18     83   +13 Laps           0               
+   7   22          Sergio Mantovani        Maserati     18     83   +13 Laps           0               
+   R   20          Sergio Mantovani        Maserati     19     54   Engine             0               
+   R   20          Jean Behra              Maserati     19     54   Engine             0               
+   R   20          Luigi Musso             Maserati     19     54   Engine             0               
+   R   26          Harry Schell            Maserati     20     54   Fuel pressure      0               
+   R   26          Carlos Menditeguy       Maserati     20     54   Fuel pressure      0               
+   R   26          Clemar Bucci            Maserati     20     54   Fuel pressure      0               
+   R   42          Jesús Iglesias          Gordini      17     38   Transmission       0               
+   R   14          Maurice Trintignant     Ferrari      14     36   Engine             0               
+   R   36          Eugenio Castellotti     Lancia       12     35   Accident           0               
+   R   36          Luigi Villoresi         Lancia       12     35   Accident           0               
+   R    6          Stirling Moss           Mercedes      8     29   Fuel system        0               
+   R   30          Alberto Uria            Maserati     21     22   Out of fuel        0               
+   R   32          Alberto Ascari          Lancia        2     21   Accident           0               
+   R   38          Élie Bayol              Gordini      15      7   Transmission       0               
+   R   16          Jean Behra              Maserati      4      2   Accident           0               
+   R    4          Karl Kling              Mercedes      6      2   Accident           0               
+   R   34          Luigi Villoresi         Lancia       11      2   Fuel leak          0               
+   R   40          Pablo Birger            Gordini       9      1   Accident           0               
+   R   24          Carlos Menditeguy       Maserati     13      1   Accident           0

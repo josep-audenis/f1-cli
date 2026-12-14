@@ -1,0 +1,778 @@
+//! The public facade: resolve selectors → fetch (cache-aware) → normalise.
+
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use crate::cache::Cache;
+use crate::fetch::{Fetcher, SourceInfo};
+use crate::http::Http;
+use crate::model::*;
+use crate::providers::jolpica::{self, Jolpica};
+use crate::providers::openf1::{self, OpenF1};
+use crate::resolve::{Candidate, pick};
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkMode {
+    /// Use fresh cache entries, fetch otherwise; fall back to stale cache on failure.
+    Online,
+    /// Cache only; a miss is an error.
+    Offline,
+    /// Always fetch (and update the cache).
+    Refresh,
+}
+
+#[derive(Debug, Clone)]
+pub struct EngineConfig {
+    pub cache_dir: PathBuf,
+    pub network: NetworkMode,
+    /// e.g. "f1-cli/0.1.0". Providers require an identifying User-Agent.
+    pub user_agent: String,
+    /// Override the clock (reproducible runs and tests). `None` = system time.
+    pub now: Option<Timestamp>,
+    pub jolpica_base_url: String,
+    pub openf1_base_url: String,
+}
+
+impl EngineConfig {
+    pub fn new(cache_dir: PathBuf, user_agent: impl Into<String>) -> Self {
+        EngineConfig {
+            cache_dir,
+            network: NetworkMode::Online,
+            user_agent: user_agent.into(),
+            now: None,
+            jolpica_base_url: jolpica::DEFAULT_BASE_URL.to_owned(),
+            openf1_base_url: openf1::DEFAULT_BASE_URL.to_owned(),
+        }
+    }
+
+    /// Platform cache directory, e.g. `%LOCALAPPDATA%\f1-cli\cache` on Windows.
+    pub fn default_cache_dir() -> Option<PathBuf> {
+        directories::ProjectDirs::from("", "", "f1-cli").map(|d| d.cache_dir().to_path_buf())
+    }
+}
+
+/// Season selector. `Default` lets each query pick the sensible season (documented per method).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeasonSel {
+    Default,
+    /// The current calendar year (explicitly requested).
+    Current,
+    Year(u16),
+}
+
+/// Event selector: `last`, `next`, a round number, or free text ("monza", "italy").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventSel {
+    Last,
+    Next,
+    Round(u8),
+    Query(String),
+}
+
+impl FromStr for EventSel {
+    type Err = std::convert::Infallible;
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        let t = s.trim();
+        Ok(match t.to_ascii_lowercase().as_str() {
+            "last" | "latest" => EventSel::Last,
+            "next" => EventSel::Next,
+            _ => match t.parse() {
+                Ok(n) => EventSel::Round(n),
+                Err(_) => EventSel::Query(t.to_owned()),
+            },
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum How {
+    /// Given by the caller.
+    Explicit,
+    /// Chosen by the engine because the caller gave none.
+    Default,
+    /// Matched from a free-text selector.
+    Matched,
+}
+
+/// How one input was resolved, e.g. season=2025 (default: latest season with a completed race).
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Resolution {
+    pub field: String,
+    pub value: String,
+    pub how: How,
+    /// The caller's raw input, for `matched`; the rule applied, for `default`.
+    pub note: Option<String>,
+}
+
+/// An engine answer plus provenance.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct Sourced<T> {
+    pub data: T,
+    pub sources: Vec<SourceInfo>,
+    pub resolved: Vec<Resolution>,
+}
+
+#[derive(Default)]
+struct Cx {
+    sources: Vec<SourceInfo>,
+    resolved: Vec<Resolution>,
+}
+
+impl Cx {
+    fn note(&mut self, field: &str, value: impl ToString, how: How, note: Option<String>) {
+        self.resolved.retain(|r| r.field != field);
+        self.resolved.push(Resolution {
+            field: field.to_owned(),
+            value: value.to_string(),
+            how,
+            note,
+        });
+    }
+
+    fn done<T>(mut self, data: T) -> Sourced<T> {
+        let mut seen = std::collections::HashSet::new();
+        self.sources.retain(|s| seen.insert(s.url.clone()));
+        Sourced {
+            data,
+            sources: self.sources,
+            resolved: self.resolved,
+        }
+    }
+}
+
+/// After this long past the scheduled start, a race counts as completed.
+const RACE_DURATION: SignedDuration = SignedDuration::from_hours(3);
+
+pub struct Engine {
+    jolpica: Jolpica,
+    openf1: OpenF1,
+    now: Timestamp,
+}
+
+impl Engine {
+    pub fn new(cfg: EngineConfig) -> Result<Self> {
+        let now = cfg.now.unwrap_or_else(Timestamp::now);
+        let jolpica = Jolpica {
+            f: Fetcher {
+                provider: jolpica::PROVIDER,
+                license: jolpica::LICENSE,
+                base_url: cfg.jolpica_base_url,
+                http: Http::new(jolpica::PROVIDER, &cfg.user_agent, jolpica::MIN_INTERVAL),
+                cache: Cache::new(&cfg.cache_dir),
+                mode: cfg.network,
+                now,
+            },
+        };
+        let openf1 = OpenF1 {
+            f: Fetcher {
+                provider: openf1::PROVIDER,
+                license: openf1::LICENSE,
+                base_url: cfg.openf1_base_url,
+                http: Http::new(openf1::PROVIDER, &cfg.user_agent, openf1::MIN_INTERVAL)
+                    .empty_on_404(),
+                cache: Cache::new(&cfg.cache_dir),
+                mode: cfg.network,
+                now,
+            },
+        };
+        Ok(Engine {
+            jolpica,
+            openf1,
+            now,
+        })
+    }
+
+    pub fn now(&self) -> Timestamp {
+        self.now
+    }
+
+    pub fn cache(&self) -> &Cache {
+        &self.jolpica.f.cache
+    }
+
+    /// `Current` becomes an explicit `Year`; everything downstream sees only Default/Year.
+    fn norm(&self, s: SeasonSel) -> SeasonSel {
+        match s {
+            SeasonSel::Current => SeasonSel::Year(self.clock_year()),
+            s => s,
+        }
+    }
+
+    fn clock_year(&self) -> u16 {
+        u16::try_from(self.now.to_zoned_datetime(TimeZone::UTC).year()).unwrap_or(0)
+    }
+
+    /// When a session can be considered over (start + 3h, or end of its date if untimed).
+    fn is_over(&self, date: jiff::civil::Date, start: Option<Timestamp>) -> bool {
+        let end = match start {
+            Some(t) => t.checked_add(RACE_DURATION).unwrap_or(t),
+            None => date
+                .tomorrow()
+                .ok()
+                .and_then(|d| d.to_zoned_datetime(TimeZone::UTC).ok())
+                .map(|z| z.timestamp())
+                .unwrap_or(Timestamp::MAX),
+        };
+        end <= self.now
+    }
+
+    pub fn event_completed(&self, e: &Event) -> bool {
+        self.is_over(e.date, e.start)
+    }
+
+    fn calendar_for(&self, season: u16, cx: &mut Cx) -> Result<Calendar> {
+        self.jolpica.calendar(season, &mut cx.sources)
+    }
+
+    /// Latest completed event of `season`, or (by default) of the most recent season that has one.
+    fn latest_completed(&self, season: SeasonSel, cx: &mut Cx) -> Result<Event> {
+        let season = self.norm(season);
+        let years = match season {
+            SeasonSel::Year(y) => vec![y],
+            _ => {
+                let y = self.clock_year();
+                vec![y, y.saturating_sub(1)]
+            }
+        };
+        for y in years {
+            let cal = self.calendar_for(y, cx)?;
+            if let Some(e) = cal
+                .events
+                .into_iter()
+                .rev()
+                .find(|e| self.event_completed(e))
+            {
+                if season == SeasonSel::Default {
+                    cx.note(
+                        "season",
+                        y,
+                        How::Default,
+                        Some("latest season with a completed race".into()),
+                    );
+                } else {
+                    cx.note("season", y, How::Explicit, None);
+                }
+                return Ok(e);
+            }
+        }
+        Err(Error::NotAvailable(match season {
+            SeasonSel::Year(y) => format!("no {y} race has been run yet"),
+            _ => "no completed race found in the current or previous season".into(),
+        }))
+    }
+
+    /// Season to use for season-scoped queries: explicit, or the latest season with a completed race.
+    fn season(&self, season: SeasonSel, cx: &mut Cx) -> Result<u16> {
+        let season = self.norm(season);
+        match season {
+            SeasonSel::Year(y) => {
+                cx.note("season", y, How::Explicit, None);
+                Ok(y)
+            }
+            _ => Ok(self.latest_completed(season, cx)?.season),
+        }
+    }
+
+    fn resolve_event(&self, season: SeasonSel, sel: &EventSel, cx: &mut Cx) -> Result<Event> {
+        let season = self.norm(season);
+        let event = match sel {
+            EventSel::Last => {
+                let e = self.latest_completed(season, cx)?;
+                cx.note(
+                    "event",
+                    e.round,
+                    How::Default,
+                    Some("latest completed event".into()),
+                );
+                return Ok(e);
+            }
+            EventSel::Next => {
+                let y = match season {
+                    SeasonSel::Year(y) => y,
+                    _ => self.clock_year(),
+                };
+                cx.note(
+                    "season",
+                    y,
+                    if season == SeasonSel::Default {
+                        How::Default
+                    } else {
+                        How::Explicit
+                    },
+                    None,
+                );
+                let cal = self.calendar_for(y, cx)?;
+                cal.events
+                    .into_iter()
+                    .find(|e| !self.event_completed(e))
+                    .ok_or_else(|| Error::NotAvailable(format!("no upcoming event in {y}")))?
+            }
+            EventSel::Round(n) => {
+                let y = self.season(season, cx)?;
+                let cal = self.calendar_for(y, cx)?;
+                cal.events
+                    .into_iter()
+                    .find(|e| e.round == *n)
+                    .ok_or_else(|| Error::NotFound {
+                        what: "round",
+                        query: format!("{n} in {y}"),
+                    })?
+            }
+            EventSel::Query(q) => {
+                let y = self.season(season, cx)?;
+                let cal = self.calendar_for(y, cx)?;
+                let picked = pick(
+                    "event",
+                    q,
+                    cal.events.iter().map(|e| Candidate {
+                        item: e,
+                        label: format!("{} (round {}, {})", e.circuit.id, e.round, e.name),
+                        exact: vec![e.circuit.id.clone()],
+                        fuzzy: vec![
+                            e.name.clone(),
+                            e.circuit.name.clone(),
+                            e.circuit.locality.clone(),
+                            e.circuit.country.clone(),
+                        ],
+                    }),
+                )?;
+                cx.note("event", picked.round, How::Matched, Some(q.clone()));
+                return Ok(picked.clone());
+            }
+        };
+        cx.note("event", event.round, How::Explicit, None);
+        Ok(event)
+    }
+
+    /// Season schedule. Default season: the current calendar year.
+    pub fn calendar(&self, season: SeasonSel) -> Result<Sourced<Calendar>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let y = match season {
+            SeasonSel::Year(y) => {
+                cx.note("season", y, How::Explicit, None);
+                y
+            }
+            _ => {
+                let y = self.clock_year();
+                cx.note("season", y, How::Default, Some("current year".into()));
+                y
+            }
+        };
+        let cal = self.calendar_for(y, &mut cx)?;
+        Ok(cx.done(cal))
+    }
+
+    /// The next event that is not yet completed (a weekend in progress counts), looking
+    /// into next year's calendar when this year's is done. `None` when none is published.
+    pub fn next_event(&self) -> Result<Sourced<Option<Event>>> {
+        let mut cx = Cx::default();
+        let y = self.clock_year();
+        for year in [y, y + 1] {
+            let cal = self.calendar_for(year, &mut cx)?;
+            if let Some(e) = cal.events.into_iter().find(|e| !self.event_completed(e)) {
+                cx.note(
+                    "season",
+                    year,
+                    How::Default,
+                    Some("next event not yet completed".into()),
+                );
+                return Ok(cx.done(Some(e)));
+            }
+        }
+        Ok(cx.done(None))
+    }
+
+    /// Default season: latest season with a completed race. Default round: latest published.
+    pub fn driver_standings(
+        &self,
+        season: SeasonSel,
+        round: Option<u8>,
+    ) -> Result<Sourced<DriverStandings>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let y = self.season(season, &mut cx)?;
+        let st = self
+            .jolpica
+            .driver_standings(y, round, &mut cx.sources)?
+            .ok_or_else(|| {
+                Error::NotAvailable(format!(
+                    "no drivers' standings published for {y}{}",
+                    round_suffix(round)
+                ))
+            })?;
+        cx.note(
+            "round",
+            st.round,
+            if round.is_some() {
+                How::Explicit
+            } else {
+                How::Default
+            },
+            None,
+        );
+        Ok(cx.done(st))
+    }
+
+    pub fn constructor_standings(
+        &self,
+        season: SeasonSel,
+        round: Option<u8>,
+    ) -> Result<Sourced<ConstructorStandings>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let y = self.season(season, &mut cx)?;
+        let st = self
+            .jolpica
+            .constructor_standings(y, round, &mut cx.sources)?
+            .ok_or_else(|| {
+                let why = if y < 1958 {
+                    " (the constructors' championship began in 1958)"
+                } else {
+                    ""
+                };
+                Error::NotAvailable(format!(
+                    "no constructors' standings published for {y}{}{why}",
+                    round_suffix(round)
+                ))
+            })?;
+        cx.note(
+            "round",
+            st.round,
+            if round.is_some() {
+                How::Explicit
+            } else {
+                How::Default
+            },
+            None,
+        );
+        Ok(cx.done(st))
+    }
+
+    /// Explains an empty result: not run yet, not ingested yet, or absent at the provider.
+    fn not_yet(&self, e: &Event, what: &str, kind: SessionKind) -> Error {
+        let session = e.sessions.iter().find(|s| s.kind == kind);
+        // Old events often list no session times at all; fall back to the race.
+        let over = match session {
+            Some(s) => self.is_over(s.date, s.start),
+            None => self.event_completed(e),
+        };
+        Error::NotAvailable(if !over {
+            let when = session.map_or(e.date, |s| s.date);
+            format!(
+                "the {} {} {} has not taken place yet (scheduled {when})",
+                e.season,
+                e.name,
+                kind.label().to_lowercase()
+            )
+        } else if e.season >= self.clock_year() {
+            format!(
+                "{what} for the {} {} are not published yet",
+                e.season, e.name
+            )
+        } else {
+            format!(
+                "{what} for the {} {} are not available from the provider",
+                e.season, e.name
+            )
+        })
+    }
+
+    pub fn race_results(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+        kind: RaceKind,
+    ) -> Result<Sourced<RaceResults>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        if kind == RaceKind::Sprint && !e.sprint_weekend {
+            return Err(Error::NotAvailable(format!(
+                "the {} {} was not a sprint weekend",
+                e.season, e.name
+            )));
+        }
+        let res = self
+            .jolpica
+            .race_results(e.season, e.round, kind, &mut cx.sources)?;
+        let session = if kind == RaceKind::Sprint {
+            SessionKind::Sprint
+        } else {
+            SessionKind::Race
+        };
+        match res {
+            Some(r) if !r.entries.is_empty() => Ok(cx.done(r)),
+            _ => Err(self.not_yet(&e, "results", session)),
+        }
+    }
+
+    pub fn qualifying(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+    ) -> Result<Sourced<QualifyingResults>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        match self
+            .jolpica
+            .qualifying(e.season, e.round, &mut cx.sources)?
+        {
+            Some(q) if !q.entries.is_empty() => Ok(cx.done(q)),
+            _ => Err(self.not_yet(&e, "qualifying results", SessionKind::Qualifying)),
+        }
+    }
+
+    /// Sprint qualifying (2023 "Sprint Shootout" onwards) from OpenF1; drivers and teams
+    /// are mapped to canonical ids through the weekend's Jolpica entry list (car numbers).
+    pub fn sprint_qualifying(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+    ) -> Result<Sourced<QualifyingResults>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let Some(sq) = e
+            .sessions
+            .iter()
+            .find(|s| s.kind == SessionKind::SprintQualifying)
+        else {
+            return Err(Error::NotAvailable(format!(
+                "the {} {} had no sprint qualifying session",
+                e.season, e.name
+            )));
+        };
+        if e.season < openf1::FIRST_SEASON {
+            return Err(Error::NotAvailable(format!(
+                "sprint qualifying classifications are available from {} (OpenF1 coverage)",
+                openf1::FIRST_SEASON
+            )));
+        }
+        if !self.is_over(sq.date, sq.start) {
+            return Err(self.not_yet(
+                &e,
+                "sprint qualifying results",
+                SessionKind::SprintQualifying,
+            ));
+        }
+        let sessions = self
+            .openf1
+            .sprint_qualifying_sessions(e.season, &mut cx.sources)?;
+        let session = sessions
+            .iter()
+            .find(|s| s.start.to_zoned_datetime(TimeZone::UTC).date() == sq.date)
+            .ok_or_else(|| {
+                Error::NotAvailable(format!(
+                    "OpenF1 has no sprint qualifying session for the {} {}",
+                    e.season, e.name
+                ))
+            })?;
+        let rows = self
+            .openf1
+            .qualifying_classification(session.key, e.season, &mut cx.sources)?;
+        if rows.is_empty() {
+            return Err(self.not_yet(
+                &e,
+                "sprint qualifying results",
+                SessionKind::SprintQualifying,
+            ));
+        }
+        let entry_list = self.entry_list(&e, &mut cx)?;
+        let mut entries = rows
+            .into_iter()
+            .map(|r| {
+                let (_, driver, team) = entry_list
+                    .iter()
+                    .find(|(n, ..)| *n == r.driver_number)
+                    .ok_or_else(|| {
+                        Error::provider(
+                            openf1::PROVIDER,
+                            format!(
+                                "car #{} has no matching entry for the {} {}",
+                                r.driver_number, e.season, e.name
+                            ),
+                        )
+                    })?;
+                Ok(QualifyingResult {
+                    position: r.position,
+                    number: Some(r.driver_number),
+                    driver: driver.clone(),
+                    team: team.clone(),
+                    q1_ms: r.segments_ms[0],
+                    q2_ms: r.segments_ms[1],
+                    q3_ms: r.segments_ms[2],
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        entries.sort_by_key(|q| (q.position.is_none(), q.position));
+        Ok(cx.done(QualifyingResults {
+            event: EventRef {
+                season: e.season,
+                round: e.round,
+                name: e.name.clone(),
+                circuit_id: e.circuit.id.clone(),
+                date: e.date,
+            },
+            session: SessionKind::SprintQualifying,
+            entries,
+        }))
+    }
+
+    /// Car number → (driver, team) for an event, from the weekend's Jolpica classifications.
+    ///
+    /// shortcut: when nothing of this weekend is classified yet (right after Friday sprint
+    /// qualifying), falls back to the previous round's race entries; upgrade to an explicit
+    /// OpenF1 `drivers` → canonical id mapping if mid-season swaps make that wrong.
+    fn entry_list(&self, e: &Event, cx: &mut Cx) -> Result<Vec<(u32, Driver, Team)>> {
+        let from_race = |r: Option<RaceResults>| -> Vec<(u32, Driver, Team)> {
+            r.map(|r| {
+                r.entries
+                    .into_iter()
+                    .filter_map(|x| Some((x.number?, x.driver, x.team)))
+                    .collect()
+            })
+            .unwrap_or_default()
+        };
+        let candidates = [
+            from_race(self.jolpica.race_results(
+                e.season,
+                e.round,
+                RaceKind::Sprint,
+                &mut cx.sources,
+            )?),
+            self.jolpica
+                .qualifying(e.season, e.round, &mut cx.sources)?
+                .map(|q| {
+                    q.entries
+                        .into_iter()
+                        .filter_map(|x| Some((x.number?, x.driver, x.team)))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        ];
+        if let Some(list) = candidates.into_iter().find(|l| !l.is_empty()) {
+            return Ok(list);
+        }
+        if e.round > 1 {
+            let prev = from_race(self.jolpica.race_results(
+                e.season,
+                e.round - 1,
+                RaceKind::Race,
+                &mut cx.sources,
+            )?);
+            if !prev.is_empty() {
+                return Ok(prev);
+            }
+        }
+        Err(Error::NotAvailable(format!(
+            "no entry list available yet for the {} {}",
+            e.season, e.name
+        )))
+    }
+
+    /// Selectors: code ("NOR"), id ("norris"), permanent number, surname or name substring,
+    /// among the drivers of `season` (default: latest season with a completed race).
+    pub fn driver(&self, sel: &str, season: SeasonSel) -> Result<Sourced<DriverProfile>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let y = self.season(season, &mut cx)?;
+        let drivers = self.jolpica.season_drivers(y, &mut cx.sources)?;
+        let d = pick(
+            "driver",
+            sel,
+            drivers.iter().map(|d| Candidate {
+                item: d,
+                label: format!("{} ({})", d.id, d.full_name()),
+                exact: [
+                    Some(d.id.clone()),
+                    d.code.clone(),
+                    d.permanent_number.map(|n| n.to_string()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
+                fuzzy: vec![d.family_name.clone(), d.full_name()],
+            }),
+        )?
+        .clone();
+        cx.note("driver", &d.id, How::Matched, Some(sel.to_owned()));
+        let standing = self
+            .jolpica
+            .driver_standings(y, None, &mut cx.sources)?
+            .and_then(|s| s.entries.into_iter().find(|e| e.driver.id == d.id));
+        Ok(cx.done(DriverProfile {
+            season: y,
+            position: standing.as_ref().and_then(|s| s.position),
+            points: standing.as_ref().map(|s| s.points),
+            wins: standing.as_ref().map(|s| s.wins),
+            teams: standing.map(|s| s.teams).unwrap_or_default(),
+            driver: d,
+        }))
+    }
+
+    pub fn team(&self, sel: &str, season: SeasonSel) -> Result<Sourced<TeamProfile>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let y = self.season(season, &mut cx)?;
+        let teams = self.jolpica.season_teams(y, &mut cx.sources)?;
+        let t = pick(
+            "team",
+            sel,
+            teams.iter().map(|t| Candidate {
+                item: t,
+                label: format!("{} ({})", t.id, t.name),
+                exact: vec![t.id.clone()],
+                fuzzy: vec![t.name.clone()],
+            }),
+        )?
+        .clone();
+        cx.note("team", &t.id, How::Matched, Some(sel.to_owned()));
+        let standing = self
+            .jolpica
+            .constructor_standings(y, None, &mut cx.sources)?
+            .and_then(|s| s.entries.into_iter().find(|e| e.team.id == t.id));
+        let drivers = self.jolpica.team_drivers(y, &t.id, &mut cx.sources)?;
+        Ok(cx.done(TeamProfile {
+            season: y,
+            position: standing.as_ref().and_then(|s| s.position),
+            points: standing.as_ref().map(|s| s.points),
+            wins: standing.as_ref().map(|s| s.wins),
+            drivers,
+            team: t,
+        }))
+    }
+
+    pub fn circuit(&self, sel: &str) -> Result<Sourced<CircuitProfile>> {
+        let mut cx = Cx::default();
+        let circuits = self.jolpica.circuits(&mut cx.sources)?;
+        let c = pick(
+            "circuit",
+            sel,
+            circuits.iter().map(|c| Candidate {
+                item: c,
+                label: format!("{} ({}, {})", c.id, c.locality, c.country),
+                exact: vec![c.id.clone()],
+                fuzzy: vec![c.name.clone(), c.locality.clone(), c.country.clone()],
+            }),
+        )?
+        .clone();
+        cx.note("circuit", &c.id, How::Matched, Some(sel.to_owned()));
+        let winners = self.jolpica.circuit_winners(&c.id, &mut cx.sources)?;
+        Ok(cx.done(CircuitProfile {
+            circuit: c,
+            winners,
+        }))
+    }
+}
+
+fn round_suffix(round: Option<u8>) -> String {
+    round.map(|r| format!(" round {r}")).unwrap_or_default()
+}

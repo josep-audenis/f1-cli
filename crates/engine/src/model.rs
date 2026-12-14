@@ -298,6 +298,9 @@ pub struct CircuitProfile {
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Lap {
     pub lap: u32,
+    /// When the lap started (OpenF1, 2023 onwards).
+    #[schemars(with = "Option<String>")]
+    pub start: Option<Timestamp>,
     /// Running position at the end of the lap (races only).
     pub position: Option<u32>,
     pub time_ms: Option<u64>,
@@ -318,6 +321,7 @@ impl Lap {
     pub fn basic(lap: u32, position: Option<u32>, time_ms: Option<u64>) -> Self {
         Lap {
             lap,
+            start: None,
             position,
             time_ms,
             sector1_ms: None,
@@ -338,6 +342,44 @@ pub struct DriverLaps {
     pub session: SessionKind,
     pub driver: Driver,
     pub laps: Vec<Lap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct TelemetrySample {
+    #[schemars(with = "String")]
+    pub time: Timestamp,
+    /// Since the start of the lap.
+    pub elapsed_ms: u64,
+    /// Integrated from speed since the start of the lap (see `method`).
+    pub distance_m: f64,
+    pub speed_kph: Option<f64>,
+    pub rpm: Option<u32>,
+    pub gear: Option<u32>,
+    pub throttle_pct: Option<f64>,
+    pub brake: Option<bool>,
+    pub drs_open: Option<bool>,
+    /// With `--vs`: the compared lap's time at this distance minus this lap's. Positive
+    /// means the compared driver is behind here. `None` past the compared lap's distance.
+    pub delta_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct LapTrace {
+    pub driver: Driver,
+    pub lap: u32,
+    pub lap_time_ms: Option<u64>,
+    pub compound: Option<String>,
+    pub samples: Vec<TelemetrySample>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct LapTelemetry {
+    pub event: EventRef,
+    pub session: SessionKind,
+    pub lap: LapTrace,
+    /// The lap compared against (`--vs`); its samples carry no `delta_ms`.
+    pub vs: Option<LapTrace>,
+    pub method: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]

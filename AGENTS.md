@@ -32,9 +32,10 @@ output is for humans and can change.
 - Sessions (`--session`): `fp1`, `fp2`, `fp3`, `sprint-qualifying` (`sq`), `sprint`,
   `qualifying` (`q`), `race` (default).
 
-**Analytics carry their method.** `f1 pace` returns `method` notes, sample sizes
-(`laps_clean`) and uncertainty (`stdev_ms`, `slope_stderr_ms`). Pass these on with the
-numbers. Slopes are not fuel-corrected.
+**Analytics carry their method.** `f1 pace` and `f1 telemetry` return `method` notes.
+`pace` also gives sample sizes (`laps_clean`) and uncertainty (`stdev_ms`,
+`slope_stderr_ms`). Pass these on with the numbers. Slopes are not fuel-corrected.
+Telemetry distance is integrated from speed, so it is approximate.
 
 **Exit codes:**
 

@@ -717,6 +717,119 @@ fn heading(ev: &EventRef, session: SessionKind, what: &str) -> Option<String> {
     ))
 }
 
+pub fn telemetry(
+    e: &Engine,
+    driver: &str,
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+    lap: Option<u32>,
+    vs: Option<&str>,
+) -> Result<Report> {
+    let (mut r, t) = Report::new(
+        "telemetry",
+        e.telemetry(driver, season, &event_sel(event), session, lap, vs)?,
+        e.now(),
+    )?;
+    let share = |x: &LapTrace, f: fn(&TelemetrySample) -> bool| {
+        let n = x.samples.len().max(1) as f64;
+        format!(
+            "{:.0}%",
+            100.0 * x.samples.iter().filter(|s| f(s)).count() as f64 / n
+        )
+    };
+    let speed = |x: &LapTrace, max: bool| {
+        let v = x.samples.iter().filter_map(|s| s.speed_kph);
+        let m = if max {
+            v.reduce(f64::max)
+        } else {
+            v.reduce(f64::min)
+        };
+        m.map(|m| format!("{m:.0}")).unwrap_or_default()
+    };
+    let traces: Vec<&LapTrace> = std::iter::once(&t.lap).chain(t.vs.as_ref()).collect();
+    let both = |f: &dyn Fn(&LapTrace) -> String| {
+        traces.iter().map(|x| f(x)).collect::<Vec<_>>().join(" – ")
+    };
+    let mut pairs = vec![
+        ("Driver", both(&|x| opt(x.driver.code.clone()))),
+        ("Lap", both(&|x| x.lap.to_string())),
+        (
+            "Lap time",
+            both(&|x| x.lap_time_ms.map(duration_ms).unwrap_or_default()),
+        ),
+        ("Tyre", both(&|x| opt(x.compound.clone()))),
+        ("Samples", both(&|x| x.samples.len().to_string())),
+        ("Top speed km/h", both(&|x| speed(x, true))),
+        ("Min speed km/h", both(&|x| speed(x, false))),
+        (
+            "Full throttle",
+            both(&|x| share(x, |s| s.throttle_pct.is_some_and(|v| v >= 98.0))),
+        ),
+        ("Braking", both(&|x| share(x, |s| s.brake == Some(true)))),
+        (
+            "DRS open",
+            both(&|x| share(x, |s| s.drs_open == Some(true))),
+        ),
+    ];
+    if let Some(last) = t.lap.samples.iter().rev().find_map(|s| s.delta_ms) {
+        pairs.push((
+            "Delta at last common point",
+            format!("{:+.3}s", last as f64 / 1000.0),
+        ));
+    }
+    r.sections.push(Section::kv(
+        Some(format!(
+            "{} {} · Round {} · {} · Telemetry",
+            t.event.season,
+            t.event.name,
+            t.event.round,
+            t.session.label()
+        )),
+        pairs,
+    ));
+    let rows = t
+        .lap
+        .samples
+        .iter()
+        .map(|s| {
+            vec![
+                s.time.to_string(),
+                s.elapsed_ms.to_string(),
+                format!("{:.1}", s.distance_m),
+                opt(s.speed_kph),
+                opt(s.rpm),
+                opt(s.gear),
+                opt(s.throttle_pct),
+                opt(s.brake),
+                opt(s.drs_open),
+                opt(s.delta_ms),
+            ]
+        })
+        .collect();
+    r.sections.push(Section::table(
+        None,
+        [
+            "time",
+            "elapsed_ms",
+            "distance_m",
+            "speed_kph",
+            "rpm",
+            "gear",
+            "throttle_pct",
+            "brake",
+            "drs_open",
+            "delta_ms",
+        ]
+        .into_iter()
+        .map(csv_only)
+        .collect(),
+        rows,
+    ));
+    r.csv = Some(1);
+    Ok(r)
+}
+
 pub fn stints(
     e: &Engine,
     event: &Option<String>,

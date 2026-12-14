@@ -99,6 +99,7 @@ fn every_data_command_emits_a_valid_envelope() {
             &["sectors", "NOR", "PIA", "-e", "monza", "-s", "2025"],
         ),
         ("overtakes", &["overtakes", "monza", "-s", "2025"]),
+        ("gaps", &["gaps", "NOR", "PIA", "-e", "monza", "-s", "2025"]),
         (
             "telemetry",
             &["telemetry", "NOR", "monza", "-s", "2025", "--vs", "PIA"],

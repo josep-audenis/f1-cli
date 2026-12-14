@@ -146,6 +146,12 @@ pub const KINDS: &[Kind] = &[
         schema: || schema_for!(Envelope<Sectors>),
     },
     Kind {
+        name: "gaps",
+        command: "f1 gaps",
+        description: "Gap to the leader and to the car ahead per lap, with method notes",
+        schema: || schema_for!(Envelope<Gaps>),
+    },
+    Kind {
         name: "overtakes",
         command: "f1 overtakes",
         description: "Overtakes in a race or sprint, with counts per driver and method notes",

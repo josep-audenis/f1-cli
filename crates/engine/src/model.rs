@@ -527,6 +527,33 @@ pub struct Sectors {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct GapLap {
+    pub lap: u32,
+    /// Race position at the end of the lap (races only, from Jolpica).
+    pub position: Option<u32>,
+    /// 0 for the leader. `None` when lapped (see `laps_down`) or unknown.
+    pub gap_to_leader_ms: Option<u64>,
+    /// Laps behind the leader, for a lapped car.
+    pub laps_down: Option<u32>,
+    /// Gap to the car ahead. `None` when lapped by it or unknown.
+    pub interval_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct DriverGaps {
+    pub driver: Driver,
+    pub laps: Vec<GapLap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Gaps {
+    pub event: EventRef,
+    pub session: SessionKind,
+    pub drivers: Vec<DriverGaps>,
+    pub method: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Overtake {
     #[schemars(with = "String")]
     pub time: Timestamp,

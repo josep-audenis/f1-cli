@@ -1,0 +1,23 @@
+---
+source: crates/cli/tests/cli.rs
+expression: "ok(&[\"driver\", \"piastri\", \"--career\", \"-s\", \"2025\"])"
+---
+Oscar Piastri
+ Id           piastri    
+ Nationality  Australian 
+
+Career
+ Seasons      4  
+ Titles       0  
+ Entries      93 
+ Wins         9  
+ Podiums      31 
+ Pole starts  6  
+
+By season
+ Season   Pos   Points   Wins   Team    
+──────── ───── ──────── ────── ─────────
+   2023     9       97      0   McLaren 
+   2024     4      292      2   McLaren 
+   2025     3      410      7   McLaren 
+   2026     7      200      0   McLaren

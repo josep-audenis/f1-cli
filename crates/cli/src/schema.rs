@@ -80,6 +80,42 @@ pub const KINDS: &[Kind] = &[
         schema: || schema_for!(Envelope<DriverProfile>),
     },
     Kind {
+        name: "driver.career",
+        command: "f1 driver --career",
+        description: "Driver season-by-season record and career totals",
+        schema: || schema_for!(Envelope<DriverCareer>),
+    },
+    Kind {
+        name: "team.career",
+        command: "f1 team --career",
+        description: "Constructor season-by-season record and all-time totals",
+        schema: || schema_for!(Envelope<TeamCareer>),
+    },
+    Kind {
+        name: "compare",
+        command: "f1 compare",
+        description: "Season head-to-head of two drivers",
+        schema: || schema_for!(Envelope<Comparison>),
+    },
+    Kind {
+        name: "records",
+        command: "f1 records",
+        description: "All-time leaders (wins, pole starts, podiums)",
+        schema: || schema_for!(Envelope<Records>),
+    },
+    Kind {
+        name: "laps",
+        command: "f1 laps",
+        description: "One driver's laps in a race",
+        schema: || schema_for!(Envelope<DriverLaps>),
+    },
+    Kind {
+        name: "pitstops",
+        command: "f1 pitstops",
+        description: "Pit stops of a race",
+        schema: || schema_for!(Envelope<PitStops>),
+    },
+    Kind {
         name: "team",
         command: "f1 team",
         description: "Constructor profile, season summary, drivers",
@@ -88,7 +124,7 @@ pub const KINDS: &[Kind] = &[
     Kind {
         name: "circuit",
         command: "f1 circuit",
-        description: "Circuit and its race winners",
+        description: "Circuit and every race there (winner, grid, P1 starter)",
         schema: || schema_for!(Envelope<CircuitProfile>),
     },
     Kind {
@@ -96,6 +132,12 @@ pub const KINDS: &[Kind] = &[
         command: "f1 cache status",
         description: "Cache contents per provider",
         schema: || schema_for!(Envelope<CacheStatus>),
+    },
+    Kind {
+        name: "cache.download",
+        command: "f1 cache download",
+        description: "Season fetched into the cache",
+        schema: || schema_for!(Envelope<DownloadReport>),
     },
     Kind {
         name: "cache.clear",

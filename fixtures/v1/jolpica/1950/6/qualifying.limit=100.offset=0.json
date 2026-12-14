@@ -1,0 +1,1 @@
+{"url":"https://api.jolpi.ca/ergast/f1/1950/6/qualifying.json?limit=100&offset=0","fetched_at":"2026-12-14T16:02:53.9562672Z","body":{"MRData":{"RaceTable":{"Races":[],"round":"6","season":"1950"},"limit":"100","offset":"0","series":"f1","total":"0","url":"https://api.jolpi.ca/ergast/f1/1950/6/qualifying.json","xmlns":""}}}

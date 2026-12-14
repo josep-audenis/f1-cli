@@ -22,6 +22,43 @@ pub struct MrData {
     pub constructor_table: Option<ConstructorTable>,
     #[serde(rename = "CircuitTable")]
     pub circuit_table: Option<CircuitTable>,
+    #[serde(rename = "SeasonTable")]
+    pub season_table: Option<SeasonTable>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SeasonTable {
+    #[serde(rename = "Seasons", default)]
+    pub seasons: Vec<SeasonEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SeasonEntry {
+    pub season: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Lap {
+    pub number: String,
+    #[serde(rename = "Timings", default)]
+    pub timings: Vec<Timing>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Timing {
+    pub driver_id: String,
+    pub position: Option<String>,
+    pub time: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PitStop {
+    pub driver_id: String,
+    pub lap: String,
+    pub stop: String,
+    pub duration: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +96,10 @@ pub struct Race {
     pub sprint_results: Vec<ResultEntry>,
     #[serde(rename = "QualifyingResults", default)]
     pub qualifying_results: Vec<QualifyingEntry>,
+    #[serde(rename = "Laps", default)]
+    pub laps: Vec<Lap>,
+    #[serde(rename = "PitStops", default)]
+    pub pit_stops: Vec<PitStop>,
 }
 
 #[derive(Debug, Deserialize)]

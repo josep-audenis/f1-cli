@@ -80,6 +80,16 @@ fn every_data_command_emits_a_valid_envelope() {
         ("driver", &["driver", "NOR", "-s", "2025"]),
         ("team", &["team", "ferrari", "-s", "2025"]),
         ("circuit", &["circuit", "monaco"]),
+        ("circuit", &["history", "monaco"]),
+        (
+            "driver.career",
+            &["driver", "piastri", "--career", "-s", "2025"],
+        ),
+        ("team.career", &["team", "haas", "--career", "-s", "2025"]),
+        ("compare", &["compare", "NOR", "PIA", "-s", "2025"]),
+        ("laps", &["laps", "webber", "monaco", "-s", "2010"]),
+        ("pitstops", &["pitstops", "monza", "-s", "2025"]),
+        ("cache.download", &["cache", "download", "-s", "1950"]),
         ("about", &["about"]),
         ("cache.status", &["cache", "status"]),
     ];
@@ -154,6 +164,15 @@ fn table_sprint_qualifying() {
 }
 
 #[test]
+fn table_compare_and_career() {
+    insta::assert_snapshot!("compare", ok(&["compare", "NOR", "PIA", "-s", "2025"]));
+    insta::assert_snapshot!(
+        "career",
+        ok(&["driver", "piastri", "--career", "-s", "2025"])
+    );
+}
+
+#[test]
 fn table_calendar_and_next() {
     insta::assert_snapshot!(ok(&["calendar", "-s", "2025"]));
     insta::assert_snapshot!(ok(&["next"]));
@@ -201,6 +220,8 @@ fn exit_codes() {
     assert_eq!(code(&["standings", "-s", "1900"]).0, 2);
     // 3 not found / ambiguous
     assert_eq!(code(&["results", "zzz", "-s", "2010"]).0, 3);
+    assert_eq!(code(&["pitstops", "monaco", "-s", "2010"]).0, 6);
+    assert_eq!(code(&["compare", "NOR", "NOR", "-s", "2025"]).0, 2);
     assert_eq!(code(&["results", "usa", "-s", "2025"]).0, 3);
     // 5 offline miss
     assert_eq!(code(&["standings", "-s", "1999"]).0, 5);

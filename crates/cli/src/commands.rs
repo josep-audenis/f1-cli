@@ -445,6 +445,9 @@ pub fn circuit(e: &Engine, sel: &str) -> Result<Report> {
                 driver_name(&w.driver),
                 w.driver.id.clone(),
                 w.team.name.clone(),
+                opt(w.grid),
+                w.pole_start.as_ref().map(driver_name).unwrap_or_default(),
+                opt(w.pole_start.as_ref().map(|d| d.id.clone())),
             ]
         })
         .collect();
@@ -456,9 +459,243 @@ pub fn circuit(e: &Engine, sel: &str) -> Result<Report> {
             col("driver", "Winner"),
             csv_only("driver_id"),
             col("team", "Team"),
+            num("grid", "Grid"),
+            col("pole_start", "Started P1"),
+            csv_only("pole_start_id"),
         ],
         rows,
     ));
     r.csv = Some(1);
+    Ok(r)
+}
+
+fn career_sections(r: &mut Report, t: &CareerTotals, seasons: &[SeasonRecord], with_teams: bool) {
+    r.sections.push(Section::kv(
+        Some("Career".into()),
+        vec![
+            ("Seasons", t.seasons.to_string()),
+            ("Titles", t.titles.to_string()),
+            ("Entries", t.entries.to_string()),
+            ("Wins", t.wins.to_string()),
+            ("Podiums", t.podiums.to_string()),
+            ("Pole starts", t.pole_starts.to_string()),
+        ],
+    ));
+    let rows = seasons
+        .iter()
+        .map(|s| {
+            let mut row = vec![
+                s.season.to_string(),
+                opt(s.position),
+                s.points.map(points).unwrap_or_default(),
+                opt(s.wins),
+            ];
+            if with_teams {
+                row.push(teams(&s.teams));
+            }
+            row
+        })
+        .collect();
+    let mut cols = vec![
+        num("season", "Season"),
+        num("position", "Pos"),
+        num("points", "Points"),
+        num("wins", "Wins"),
+    ];
+    if with_teams {
+        cols.push(col("teams", "Team"));
+    }
+    r.sections
+        .push(Section::table(Some("By season".into()), cols, rows));
+    r.csv = Some(1);
+}
+
+pub fn driver_career(e: &Engine, sel: &str, season: SeasonSel) -> Result<Report> {
+    let (mut r, c) = Report::new("driver.career", e.driver_career(sel, season)?, e.now())?;
+    r.sections.push(Section::kv(
+        Some(driver_name(&c.driver)),
+        vec![
+            ("Id", c.driver.id.clone()),
+            ("Nationality", opt(c.driver.nationality.clone())),
+        ],
+    ));
+    career_sections(&mut r, &c.totals, &c.seasons, true);
+    Ok(r)
+}
+
+pub fn team_career(e: &Engine, sel: &str, season: SeasonSel) -> Result<Report> {
+    let (mut r, c) = Report::new("team.career", e.team_career(sel, season)?, e.now())?;
+    r.sections.push(Section::kv(
+        Some(c.team.name.clone()),
+        vec![
+            ("Id", c.team.id.clone()),
+            ("Nationality", opt(c.team.nationality.clone())),
+        ],
+    ));
+    career_sections(&mut r, &c.totals, &c.seasons, false);
+    Ok(r)
+}
+
+pub fn compare(e: &Engine, a: &str, b: &str, season: SeasonSel) -> Result<Report> {
+    let (mut r, c) = Report::new("compare", e.compare(a, b, season)?, e.now())?;
+    let (ca, cb) = (opt(c.a.driver.code.clone()), opt(c.b.driver.code.clone()));
+    let pair = |f: fn(&H2hDriver) -> String| format!("{} – {}", f(&c.a), f(&c.b));
+    r.sections.push(Section::kv(
+        Some(format!(
+            "{} season: {} vs {}",
+            c.season,
+            driver_name(&c.a.driver),
+            driver_name(&c.b.driver)
+        )),
+        vec![
+            ("Championship", pair(|d| opt(d.position))),
+            ("Points", pair(|d| d.points.map(points).unwrap_or_default())),
+            ("Wins", pair(|d| d.wins.to_string())),
+            ("Podiums", pair(|d| d.podiums.to_string())),
+            ("Finished ahead", pair(|d| d.races_ahead.to_string())),
+            ("Qualified ahead", pair(|d| d.qualifying_ahead.to_string())),
+        ],
+    ));
+    let side = |x: &Option<H2hEntry>| match x {
+        Some(x) => [opt(x.qualifying), opt(x.grid), x.position_text.clone()],
+        None => Default::default(),
+    };
+    let rows = c
+        .races
+        .iter()
+        .map(|race| {
+            let mut row = vec![race.event.round.to_string(), race.event.name.clone()];
+            row.extend(side(&race.a));
+            row.extend(side(&race.b));
+            row
+        })
+        .collect();
+    r.sections.push(Section::table(
+        Some(format!("Race by race ({ca} | {cb})")),
+        vec![
+            num("round", "Rd"),
+            col("event", "Grand Prix"),
+            num("a_qualifying", "Q"),
+            num("a_grid", "Grid"),
+            num("a_finish", "Fin"),
+            num("b_qualifying", "Q"),
+            num("b_grid", "Grid"),
+            num("b_finish", "Fin"),
+        ],
+        rows,
+    ));
+    r.csv = Some(1);
+    Ok(r)
+}
+
+pub fn records(e: &Engine, kind: RecordKind, teams: bool, limit: usize) -> Result<Report> {
+    let (mut r, rec) = Report::new(
+        "records",
+        e.records(kind, teams, (limit > 0).then_some(limit))?,
+        e.now(),
+    )?;
+    let what = match kind {
+        RecordKind::Wins => "Wins",
+        RecordKind::PoleStarts => "Pole starts",
+        RecordKind::Podiums => "Podiums",
+    };
+    let rows = rec
+        .entries
+        .iter()
+        .map(|x| {
+            vec![
+                x.rank.to_string(),
+                x.name.clone(),
+                x.id.clone(),
+                x.count.to_string(),
+            ]
+        })
+        .collect();
+    r.sections.push(Section::table(
+        Some(format!(
+            "All-time {}{}",
+            what.to_lowercase(),
+            if teams { " by team" } else { "" }
+        )),
+        vec![
+            num("rank", "#"),
+            col("name", if teams { "Team" } else { "Driver" }),
+            csv_only("id"),
+            num("count", what),
+        ],
+        rows,
+    ));
+    r.csv = Some(0);
+    Ok(r)
+}
+
+pub fn laps(e: &Engine, driver: &str, event: &Option<String>, season: SeasonSel) -> Result<Report> {
+    let (mut r, l) = Report::new("laps", e.laps(driver, season, &event_sel(event))?, e.now())?;
+    let rows = l
+        .laps
+        .iter()
+        .map(|x| {
+            vec![
+                x.lap.to_string(),
+                opt(x.position),
+                x.time_ms.map(duration_ms).unwrap_or_default(),
+                opt(x.time_ms),
+            ]
+        })
+        .collect();
+    r.sections.push(Section::table(
+        Some(format!(
+            "{} {} · Round {} · {} laps",
+            l.event.season,
+            l.event.name,
+            l.event.round,
+            driver_name(&l.driver)
+        )),
+        vec![
+            num("lap", "Lap"),
+            num("position", "Pos"),
+            num("time", "Time"),
+            csv_only("time_ms"),
+        ],
+        rows,
+    ));
+    r.csv = Some(0);
+    Ok(r)
+}
+
+pub fn pitstops(e: &Engine, event: &Option<String>, season: SeasonSel) -> Result<Report> {
+    let (mut r, p) = Report::new("pitstops", e.pit_stops(season, &event_sel(event))?, e.now())?;
+    let rows = p
+        .entries
+        .iter()
+        .map(|x| {
+            vec![
+                x.lap.to_string(),
+                opt(x.driver.code.clone()),
+                driver_name(&x.driver),
+                x.driver.id.clone(),
+                x.stop.to_string(),
+                x.duration_ms.map(duration_ms).unwrap_or_default(),
+                opt(x.duration_ms),
+            ]
+        })
+        .collect();
+    r.sections.push(Section::table(
+        Some(format!(
+            "{} {} · Round {} · Pit stops",
+            p.event.season, p.event.name, p.event.round
+        )),
+        vec![
+            num("lap", "Lap"),
+            col("code", "Code"),
+            col("driver", "Driver"),
+            csv_only("driver_id"),
+            num("stop", "Stop"),
+            num("duration", "Duration"),
+            csv_only("duration_ms"),
+        ],
+        rows,
+    ));
+    r.csv = Some(0);
     Ok(r)
 }

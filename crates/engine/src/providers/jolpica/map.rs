@@ -15,11 +15,11 @@ fn bad(field: &str, value: &str) -> Error {
     Error::provider(P, format!("unexpected {field} value {value:?}"))
 }
 
-fn num<T: FromStr>(field: &str, s: &str) -> Result<T> {
+pub fn num<T: FromStr>(field: &str, s: &str) -> Result<T> {
     s.trim().parse().map_err(|_| bad(field, s))
 }
 
-fn opt_num<T: FromStr>(field: &str, s: Option<&String>) -> Result<Option<T>> {
+pub fn opt_num<T: FromStr>(field: &str, s: Option<&String>) -> Result<Option<T>> {
     match s.map(|s| s.trim()) {
         None | Some("") => Ok(None),
         Some(v) => num(field, v).map(Some),
@@ -175,7 +175,7 @@ fn outcome(position_text: &str) -> Outcome {
     }
 }
 
-fn race_result(e: &dto::ResultEntry) -> Result<RaceResult> {
+pub fn race_result(e: &dto::ResultEntry) -> Result<RaceResult> {
     let fastest_lap = match &e.fastest_lap {
         None => None,
         Some(f) => Some(FastestLap {

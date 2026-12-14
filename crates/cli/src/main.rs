@@ -11,7 +11,8 @@ use clap::{CommandFactory, Parser};
 use f1_cli_engine::{Engine, EngineConfig, Error, NetworkMode};
 use serde_json::json;
 
-use args::{CacheCmd, Cli, Cmd, Format, Global};
+use args::{CacheCmd, Cli, Cmd, Format, Global, RecordArg};
+use f1_cli_engine::model::RecordKind;
 use output::{Report, Section, Style, col, num, opt};
 
 const USER_AGENT: &str = concat!(
@@ -122,10 +123,37 @@ fn run(cli: &Cli, style: &Style) -> Result<()> {
                     season,
                     sprint,
                 } => commands::qualifying(&e, event, season.sel(), *sprint)?,
-                Cmd::Driver { driver, season } => commands::driver(&e, driver, season.sel())?,
-                Cmd::Team { team, season } => commands::team(&e, team, season.sel())?,
+                Cmd::Driver {
+                    driver,
+                    season,
+                    career: false,
+                } => commands::driver(&e, driver, season.sel())?,
+                Cmd::Driver { driver, season, .. } => {
+                    commands::driver_career(&e, driver, season.sel())?
+                }
+                Cmd::Team {
+                    team,
+                    season,
+                    career: false,
+                } => commands::team(&e, team, season.sel())?,
+                Cmd::Team { team, season, .. } => commands::team_career(&e, team, season.sel())?,
+                Cmd::Compare { a, b, season } => commands::compare(&e, a, b, season.sel())?,
+                Cmd::Records { what, teams, limit } => {
+                    let kind = match what {
+                        RecordArg::Wins => RecordKind::Wins,
+                        RecordArg::PoleStarts => RecordKind::PoleStarts,
+                        RecordArg::Podiums => RecordKind::Podiums,
+                    };
+                    commands::records(&e, kind, *teams, *limit)?
+                }
+                Cmd::Laps {
+                    driver,
+                    event,
+                    season,
+                } => commands::laps(&e, driver, event, season.sel())?,
+                Cmd::Pitstops { event, season } => commands::pitstops(&e, event, season.sel())?,
                 Cmd::Circuit { circuit } => commands::circuit(&e, circuit)?,
-                Cmd::Cache { action } => cache(&e, action)?,
+                Cmd::Cache { action } => cache(&e, action, g)?,
                 Cmd::Completions { .. } | Cmd::Schema { .. } | Cmd::About => {
                     unreachable!("handled above")
                 }
@@ -167,8 +195,33 @@ fn envelope_report<T: serde::Serialize>(kind: &'static str, data: &T) -> Result<
     })
 }
 
-fn cache(e: &Engine, action: &CacheCmd) -> Result<Report> {
+fn cache(e: &Engine, action: &CacheCmd, g: &Global) -> Result<Report> {
     match action {
+        CacheCmd::Download { season } => {
+            let show = !g.quiet && io::stderr().is_terminal();
+            let mut progress = |done: usize, total: usize| {
+                if show {
+                    eprint!("\rDownloading: {done}/{total} steps");
+                    if done == total {
+                        eprintln!();
+                    }
+                }
+            };
+            let (mut r, d) = Report::new(
+                "cache.download",
+                e.download_season(season.sel(), &mut progress)?,
+                e.now(),
+            )?;
+            r.sections.push(Section::kv(
+                Some(format!("{} season cached", d.season)),
+                vec![
+                    ("Rounds", d.rounds.to_string()),
+                    ("Responses", d.requests.to_string()),
+                    ("Fetched now", d.fetched.to_string()),
+                ],
+            ));
+            Ok(r)
+        }
         CacheCmd::Status => {
             let s = e.cache().status();
             let mut r = envelope_report("cache.status", &s)?;

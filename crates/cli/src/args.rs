@@ -67,6 +67,13 @@ pub enum Format {
     Csv,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum RecordArg {
+    Wins,
+    PoleStarts,
+    Podiums,
+}
+
 #[derive(Debug, Args)]
 pub struct SeasonArg {
     /// Season year, or "current" [default depends on the command].
@@ -152,6 +159,10 @@ pub enum Cmd {
         driver: String,
         #[command(flatten)]
         season: SeasonArg,
+        /// Season-by-season record and career totals. The season only picks whose
+        /// drivers to match against (use an old season for retired drivers).
+        #[arg(long)]
+        career: bool,
     },
 
     /// Constructor profile, season summary and drivers.
@@ -160,9 +171,55 @@ pub enum Cmd {
         team: String,
         #[command(flatten)]
         season: SeasonArg,
+        /// Season-by-season record and all-time totals.
+        #[arg(long)]
+        career: bool,
     },
 
-    /// Circuit information and every race winner there.
+    /// Season head-to-head of two drivers, race by race.
+    #[command(after_help = "Examples:\n  f1 compare NOR PIA\n  f1 compare senna prost -s 1989")]
+    Compare {
+        /// Driver selector.
+        a: String,
+        /// Driver selector.
+        b: String,
+        #[command(flatten)]
+        season: SeasonArg,
+    },
+
+    /// All-time leaders in wins, pole starts or podiums.
+    #[command(after_help = "Examples:\n  f1 records wins\n  f1 records podiums --teams -n 10")]
+    Records {
+        what: RecordArg,
+        /// Count per team instead of per driver.
+        #[arg(long)]
+        teams: bool,
+        /// Show the top N (ties at the cut are kept). 0 shows all.
+        #[arg(short = 'n', long, default_value_t = 20)]
+        limit: usize,
+    },
+
+    /// One driver's lap times and positions in a race (1996 onwards).
+    #[command(after_help = "Examples:\n  f1 laps VER\n  f1 laps webber monaco -s 2010")]
+    Laps {
+        /// Driver selector.
+        driver: String,
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+    },
+
+    /// Pit stops of a race (2011 onwards).
+    Pitstops {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+    },
+
+    /// Circuit information and every race there: winner, grid, who started from P1.
+    #[command(visible_alias = "history")]
     Circuit {
         /// Circuit id (monza), place, country or name.
         circuit: String,
@@ -194,6 +251,11 @@ pub enum Cmd {
 pub enum CacheCmd {
     /// Entries, size and age per provider.
     Status,
+    /// Fetch a whole season into the cache for offline use. Re-run to resume.
+    Download {
+        #[command(flatten)]
+        season: SeasonArg,
+    },
     /// Delete cached data.
     Clear {
         /// Only this provider (e.g. jolpica).

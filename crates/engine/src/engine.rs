@@ -614,13 +614,7 @@ impl Engine {
             .collect::<Result<Vec<_>>>()?;
         entries.sort_by_key(|q| (q.position.is_none(), q.position));
         Ok(cx.done(QualifyingResults {
-            event: EventRef {
-                season: e.season,
-                round: e.round,
-                name: e.name.clone(),
-                circuit_id: e.circuit.id.clone(),
-                date: e.date,
-            },
+            event: e.to_ref(),
             session: SessionKind::SprintQualifying,
             entries,
         }))
@@ -684,6 +678,22 @@ impl Engine {
         let season = self.norm(season);
         let mut cx = Cx::default();
         let y = self.season(season, &mut cx)?;
+        let d = self.resolve_driver(y, sel, "driver", &mut cx)?;
+        let standing = self
+            .jolpica
+            .driver_standings(y, None, &mut cx.sources)?
+            .and_then(|s| s.entries.into_iter().find(|e| e.driver.id == d.id));
+        Ok(cx.done(DriverProfile {
+            season: y,
+            position: standing.as_ref().and_then(|s| s.position),
+            points: standing.as_ref().map(|s| s.points),
+            wins: standing.as_ref().map(|s| s.wins),
+            teams: standing.map(|s| s.teams).unwrap_or_default(),
+            driver: d,
+        }))
+    }
+
+    fn resolve_driver(&self, y: u16, sel: &str, field: &str, cx: &mut Cx) -> Result<Driver> {
         let drivers = self.jolpica.season_drivers(y, &mut cx.sources)?;
         let d = pick(
             "driver",
@@ -703,38 +713,15 @@ impl Engine {
             }),
         )?
         .clone();
-        cx.note("driver", &d.id, How::Matched, Some(sel.to_owned()));
-        let standing = self
-            .jolpica
-            .driver_standings(y, None, &mut cx.sources)?
-            .and_then(|s| s.entries.into_iter().find(|e| e.driver.id == d.id));
-        Ok(cx.done(DriverProfile {
-            season: y,
-            position: standing.as_ref().and_then(|s| s.position),
-            points: standing.as_ref().map(|s| s.points),
-            wins: standing.as_ref().map(|s| s.wins),
-            teams: standing.map(|s| s.teams).unwrap_or_default(),
-            driver: d,
-        }))
+        cx.note(field, &d.id, How::Matched, Some(sel.to_owned()));
+        Ok(d)
     }
 
     pub fn team(&self, sel: &str, season: SeasonSel) -> Result<Sourced<TeamProfile>> {
         let season = self.norm(season);
         let mut cx = Cx::default();
         let y = self.season(season, &mut cx)?;
-        let teams = self.jolpica.season_teams(y, &mut cx.sources)?;
-        let t = pick(
-            "team",
-            sel,
-            teams.iter().map(|t| Candidate {
-                item: t,
-                label: format!("{} ({})", t.id, t.name),
-                exact: vec![t.id.clone()],
-                fuzzy: vec![t.name.clone()],
-            }),
-        )?
-        .clone();
-        cx.note("team", &t.id, How::Matched, Some(sel.to_owned()));
+        let t = self.resolve_team(y, sel, &mut cx)?;
         let standing = self
             .jolpica
             .constructor_standings(y, None, &mut cx.sources)?
@@ -748,6 +735,402 @@ impl Engine {
             drivers,
             team: t,
         }))
+    }
+
+    fn resolve_team(&self, y: u16, sel: &str, cx: &mut Cx) -> Result<Team> {
+        let teams = self.jolpica.season_teams(y, &mut cx.sources)?;
+        let t = pick(
+            "team",
+            sel,
+            teams.iter().map(|t| Candidate {
+                item: t,
+                label: format!("{} ({})", t.id, t.name),
+                exact: vec![t.id.clone()],
+                fuzzy: vec![t.name.clone()],
+            }),
+        )?
+        .clone();
+        cx.note("team", &t.id, How::Matched, Some(sel.to_owned()));
+        Ok(t)
+    }
+
+    /// Season-by-season record and career totals. The driver is matched among the drivers
+    /// of `season` (default: latest season with a completed race); pass an older season to
+    /// find retired drivers. Costs one request per season on first use.
+    pub fn driver_career(&self, sel: &str, season: SeasonSel) -> Result<Sourced<DriverCareer>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let y = self.season(season, &mut cx)?;
+        let d = self.resolve_driver(y, sel, "driver", &mut cx)?;
+        let subject = format!("drivers/{}", d.id);
+        let mut seasons = Vec::new();
+        for y in self.jolpica.seasons_of(&subject, &mut cx.sources)? {
+            let st = self
+                .jolpica
+                .driver_season_standing(y, &d.id, &mut cx.sources)?;
+            seasons.push(SeasonRecord {
+                season: y,
+                position: st.as_ref().and_then(|s| s.position),
+                points: st.as_ref().map(|s| s.points),
+                wins: st.as_ref().map(|s| s.wins),
+                teams: st.map(|s| s.teams).unwrap_or_default(),
+            });
+        }
+        let totals = self.career_totals(&subject, &seasons, &mut cx)?;
+        Ok(cx.done(DriverCareer {
+            driver: d,
+            totals,
+            seasons,
+        }))
+    }
+
+    /// Team counterpart of [`Engine::driver_career`].
+    pub fn team_career(&self, sel: &str, season: SeasonSel) -> Result<Sourced<TeamCareer>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let y = self.season(season, &mut cx)?;
+        let t = self.resolve_team(y, sel, &mut cx)?;
+        let subject = format!("constructors/{}", t.id);
+        let mut seasons = Vec::new();
+        for y in self.jolpica.seasons_of(&subject, &mut cx.sources)? {
+            let st = if y < 1958 {
+                None
+            } else {
+                self.jolpica
+                    .team_season_standing(y, &t.id, &mut cx.sources)?
+            };
+            seasons.push(SeasonRecord {
+                season: y,
+                position: st.as_ref().and_then(|s| s.position),
+                points: st.as_ref().map(|s| s.points),
+                wins: st.as_ref().map(|s| s.wins),
+                teams: Vec::new(),
+            });
+        }
+        let totals = self.career_totals(&subject, &seasons, &mut cx)?;
+        Ok(cx.done(TeamCareer {
+            team: t,
+            totals,
+            seasons,
+        }))
+    }
+
+    fn career_totals(
+        &self,
+        subject: &str,
+        seasons: &[SeasonRecord],
+        cx: &mut Cx,
+    ) -> Result<CareerTotals> {
+        let mut titles = 0;
+        for s in seasons.iter().filter(|s| s.position == Some(1)) {
+            if self.season_over(s.season, cx)? {
+                titles += 1;
+            }
+        }
+        let mut total = |p: &str| {
+            self.jolpica
+                .total(&format!("{subject}/{p}"), &mut cx.sources)
+        };
+        let wins = total("results/1")?;
+        Ok(CareerTotals {
+            seasons: seasons.len() as u32,
+            titles,
+            entries: total("races")?,
+            wins,
+            podiums: wins + total("results/2")? + total("results/3")?,
+            pole_starts: total("grid/1/results")?,
+        })
+    }
+
+    fn season_over(&self, y: u16, cx: &mut Cx) -> Result<bool> {
+        if y < self.clock_year() {
+            return Ok(true);
+        }
+        let cal = self.calendar_for(y, cx)?;
+        Ok(cal.events.last().is_some_and(|e| self.event_completed(e)))
+    }
+
+    /// Season head-to-head of two drivers, grand prix by grand prix.
+    pub fn compare(&self, a: &str, b: &str, season: SeasonSel) -> Result<Sourced<Comparison>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let y = self.season(season, &mut cx)?;
+        let da = self.resolve_driver(y, a, "driver_a", &mut cx)?;
+        let db = self.resolve_driver(y, b, "driver_b", &mut cx)?;
+        if da.id == db.id {
+            return Err(Error::Usage(format!(
+                "\"{a}\" and \"{b}\" are the same driver"
+            )));
+        }
+        let ra = self.h2h_entries(y, &da.id, &mut cx)?;
+        let rb = self.h2h_entries(y, &db.id, &mut cx)?;
+        let mut events: Vec<EventRef> = ra.iter().chain(&rb).map(|(e, _)| e.clone()).collect();
+        events.sort_by_key(|e| e.round);
+        events.dedup_by_key(|e| e.round);
+        if events.is_empty() {
+            return Err(Error::NotAvailable(format!(
+                "no {y} grand prix results for {} or {}",
+                da.id, db.id
+            )));
+        }
+        let find = |v: &[(EventRef, H2hEntry)], round: u8| {
+            v.iter()
+                .find(|(e, _)| e.round == round)
+                .map(|(_, x)| x.clone())
+        };
+        let races: Vec<H2hRace> = events
+            .into_iter()
+            .map(|e| H2hRace {
+                a: find(&ra, e.round),
+                b: find(&rb, e.round),
+                event: e,
+            })
+            .collect();
+        let standings = self.jolpica.driver_standings(y, None, &mut cx.sources)?;
+        let summary = |d: Driver,
+                       mine: fn(&H2hRace) -> Option<&H2hEntry>,
+                       theirs: fn(&H2hRace) -> Option<&H2hEntry>| {
+            let st = standings
+                .as_ref()
+                .and_then(|s| s.entries.iter().find(|x| x.driver.id == d.id));
+            let count = |f: &dyn Fn(&H2hEntry, Option<&H2hEntry>) -> bool| {
+                races
+                    .iter()
+                    .filter(|r| mine(r).is_some_and(|m| f(m, theirs(r))))
+                    .count() as u32
+            };
+            H2hDriver {
+                position: st.and_then(|s| s.position),
+                points: st.map(|s| s.points),
+                wins: count(&|m, _| m.position_text == "1"),
+                podiums: count(&|m, _| matches!(m.position_text.as_str(), "1" | "2" | "3")),
+                races_ahead: count(&|m, t| t.is_some_and(|t| m.position < t.position)),
+                qualifying_ahead: count(
+                    &|m, t| matches!((m.qualifying, t.and_then(|t| t.qualifying)), (Some(x), Some(y)) if x < y),
+                ),
+                driver: d,
+            }
+        };
+        let a = summary(da, |r| r.a.as_ref(), |r| r.b.as_ref());
+        let b = summary(db, |r| r.b.as_ref(), |r| r.a.as_ref());
+        Ok(cx.done(Comparison {
+            season: y,
+            a,
+            b,
+            races,
+        }))
+    }
+
+    /// One driver's grands prix of a season, with qualifying position (first entry per round).
+    fn h2h_entries(&self, y: u16, id: &str, cx: &mut Cx) -> Result<Vec<(EventRef, H2hEntry)>> {
+        let quali = self.jolpica.qualifying_at(
+            &format!("{y}/drivers/{id}/qualifying"),
+            y,
+            &mut cx.sources,
+        )?;
+        let mut out: Vec<(EventRef, H2hEntry)> = Vec::new();
+        for (ev, r) in self.jolpica.result_rows(
+            &format!("{y}/drivers/{id}/results"),
+            Some(y),
+            &mut cx.sources,
+        )? {
+            if out.iter().any(|(e, _)| e.round == ev.round) {
+                continue; // shared drives (1950s): keep the first car
+            }
+            let qualifying = quali
+                .iter()
+                .find(|q| q.event.round == ev.round)
+                .and_then(|q| q.entries.first())
+                .and_then(|q| q.position);
+            out.push((
+                ev,
+                H2hEntry {
+                    qualifying,
+                    grid: r.grid,
+                    position: r.position,
+                    position_text: r.position_text,
+                    points: r.points,
+                },
+            ));
+        }
+        Ok(out)
+    }
+
+    /// All-time leaders. Season-less: cached for a day. Requests: wins and pole starts
+    /// about 12 pages each, podiums about 36.
+    pub fn records(
+        &self,
+        kind: RecordKind,
+        teams: bool,
+        limit: Option<usize>,
+    ) -> Result<Sourced<Records>> {
+        let mut cx = Cx::default();
+        let paths: &[&str] = match kind {
+            RecordKind::Wins => &["results/1"],
+            RecordKind::PoleStarts => &["grid/1/results"],
+            RecordKind::Podiums => &["results/1", "results/2", "results/3"],
+        };
+        let mut counts: std::collections::HashMap<String, (String, u32)> = Default::default();
+        for p in paths {
+            for (_, r) in self.jolpica.result_rows(p, None, &mut cx.sources)? {
+                let (id, name) = if teams {
+                    (r.team.id, r.team.name)
+                } else {
+                    (r.driver.id.clone(), r.driver.full_name())
+                };
+                counts.entry(id).or_insert((name, 0)).1 += 1;
+            }
+        }
+        let mut entries = rank(
+            counts
+                .into_iter()
+                .map(|(id, (name, count))| (id, name, count))
+                .collect(),
+        );
+        if let Some(n) = limit {
+            entries.retain(|e| e.rank as usize <= n); // keeps ties at the cut
+        }
+        Ok(cx.done(Records {
+            kind,
+            teams,
+            entries,
+        }))
+    }
+
+    /// One driver's laps in a race (provider coverage: 1996 onwards).
+    pub fn laps(
+        &self,
+        driver: &str,
+        season: SeasonSel,
+        event: &EventSel,
+    ) -> Result<Sourced<DriverLaps>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        if e.season < 1996 {
+            return Err(Error::NotAvailable(
+                "lap times are available from 1996".into(),
+            ));
+        }
+        let d = self.resolve_driver(e.season, driver, "driver", &mut cx)?;
+        let laps = self
+            .jolpica
+            .laps(e.season, e.round, &d.id, &mut cx.sources)?;
+        if laps.is_empty() {
+            return Err(self.not_yet(&e, &format!("lap times of {}", d.id), SessionKind::Race));
+        }
+        Ok(cx.done(DriverLaps {
+            event: e.to_ref(),
+            driver: d,
+            laps,
+        }))
+    }
+
+    /// Pit stops of a race (provider coverage: 2011 onwards).
+    pub fn pit_stops(&self, season: SeasonSel, event: &EventSel) -> Result<Sourced<PitStops>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        if e.season < 2011 {
+            return Err(Error::NotAvailable(
+                "pit stop data is available from 2011".into(),
+            ));
+        }
+        let rows = self.jolpica.pit_stops(e.season, e.round, &mut cx.sources)?;
+        if rows.is_empty() {
+            return Err(self.not_yet(&e, "pit stops", SessionKind::Race));
+        }
+        let drivers: Vec<Driver> = self
+            .jolpica
+            .race_results(e.season, e.round, RaceKind::Race, &mut cx.sources)?
+            .map(|r| r.entries.into_iter().map(|x| x.driver).collect())
+            .unwrap_or_default();
+        let mut entries = rows
+            .into_iter()
+            .map(|(id, stop, lap, duration_ms)| {
+                let driver = drivers
+                    .iter()
+                    .find(|d| d.id == id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        Error::provider(
+                            jolpica::PROVIDER,
+                            format!("pit stop of {id}, who has no race result"),
+                        )
+                    })?;
+                Ok(PitStop {
+                    driver,
+                    stop,
+                    lap,
+                    duration_ms,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        entries.sort_by_key(|p| p.lap);
+        Ok(cx.done(PitStops {
+            event: e.to_ref(),
+            entries,
+        }))
+    }
+
+    /// Fills the cache with a season: calendar, final standings and, per completed round,
+    /// results, qualifying, sprint and pit stops (laps are left out: ~14 pages per race).
+    /// Fresh entries are not fetched again, so an interrupted run resumes where it stopped.
+    /// `progress(done, total)` is called after each step.
+    pub fn download_season(
+        &self,
+        season: SeasonSel,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<Sourced<DownloadReport>> {
+        enum Step {
+            Results(u8),
+            Sprint(u8),
+            Qualifying(u8),
+            PitStops(u8),
+            Standings,
+        }
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let y = self.season(season, &mut cx)?;
+        let cal = self.calendar_for(y, &mut cx)?;
+        let done: Vec<&Event> = cal
+            .events
+            .iter()
+            .filter(|e| self.event_completed(e))
+            .collect();
+        let mut steps = vec![Step::Standings];
+        for e in &done {
+            steps.extend([Step::Results(e.round), Step::Qualifying(e.round)]);
+            if e.sprint_weekend {
+                steps.push(Step::Sprint(e.round));
+            }
+            if y >= 2011 {
+                steps.push(Step::PitStops(e.round));
+            }
+        }
+        let s = &mut cx.sources;
+        for (i, step) in steps.iter().enumerate() {
+            match *step {
+                Step::Results(r) => drop(self.jolpica.race_results(y, r, RaceKind::Race, s)?),
+                Step::Sprint(r) => drop(self.jolpica.race_results(y, r, RaceKind::Sprint, s)?),
+                Step::Qualifying(r) => drop(self.jolpica.qualifying(y, r, s)?),
+                Step::PitStops(r) => drop(self.jolpica.pit_stops(y, r, s)?),
+                Step::Standings => {
+                    self.jolpica.driver_standings(y, None, s)?;
+                    if y >= 1958 {
+                        self.jolpica.constructor_standings(y, None, s)?;
+                    }
+                }
+            }
+            progress(i + 1, steps.len());
+        }
+        let report = DownloadReport {
+            season: y,
+            rounds: done.len() as u32,
+            requests: cx.sources.len() as u32,
+            fetched: cx.sources.iter().filter(|s| !s.from_cache).count() as u32,
+        };
+        Ok(cx.done(report))
     }
 
     pub fn circuit(&self, sel: &str) -> Result<Sourced<CircuitProfile>> {
@@ -771,6 +1154,25 @@ impl Engine {
             winners,
         }))
     }
+}
+
+/// Sorts by count (then name) and assigns competition ranks: 1, 2, 2, 4.
+fn rank(mut v: Vec<(String, String, u32)>) -> Vec<RecordEntry> {
+    v.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+    let mut out: Vec<RecordEntry> = Vec::with_capacity(v.len());
+    for (i, (id, name, count)) in v.into_iter().enumerate() {
+        let rank = match out.last() {
+            Some(p) if p.count == count => p.rank,
+            _ => i as u32 + 1,
+        };
+        out.push(RecordEntry {
+            rank,
+            id,
+            name,
+            count,
+        });
+    }
+    out
 }
 
 fn round_suffix(round: Option<u8>) -> String {

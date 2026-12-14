@@ -810,9 +810,6 @@ impl Engine {
         event: &EventSel,
         session: Option<SessionKind>,
     ) -> Result<Sourced<Pace>> {
-        if drivers.is_empty() {
-            return Err(Error::Usage("name at least one driver".into()));
-        }
         let season = self.norm(season);
         let mut cx = Cx::default();
         let e = self.resolve_event(season, event, &mut cx)?;
@@ -823,23 +820,11 @@ impl Engine {
             e.season,
             &mut cx.sources,
         )?);
-        let mut out: Vec<DriverPace> = Vec::new();
-        for (i, sel) in drivers.iter().enumerate() {
-            let field = if drivers.len() == 1 {
-                "driver".to_owned()
-            } else {
-                format!("driver_{}", i + 1)
-            };
-            let (n, d) = self.resolve_entrant(&e, sel, &field, &mut cx)?;
-            if out.iter().any(|p| p.driver.id == d.id) {
-                return Err(Error::Usage(format!("{} is named twice", d.id)));
-            }
-            let laps = self.openf1_laps(&e, kind, key, (n, &d), &mut cx)?;
-            if laps.is_empty() {
-                return Err(self.not_yet(&e, &format!("lap times of {}", d.id), kind));
-            }
-            out.push(analysis::driver_pace(d, &laps, &neutral));
-        }
+        let out: Vec<DriverPace> = self
+            .drivers_laps(&e, kind, key, drivers, &mut cx)?
+            .into_iter()
+            .map(|(d, laps)| analysis::driver_pace(d, &laps, &neutral))
+            .collect();
         let median_delta_ms = match out.as_slice() {
             [a, b] => a
                 .median_ms
@@ -853,6 +838,165 @@ impl Engine {
             drivers: out,
             median_delta_ms,
             method: analysis::METHOD.iter().map(|s| s.to_string()).collect(),
+        }))
+    }
+
+    /// Laps of each named driver in a session; errors if one is named twice or has no laps.
+    fn drivers_laps(
+        &self,
+        e: &Event,
+        kind: SessionKind,
+        key: u32,
+        drivers: &[String],
+        cx: &mut Cx,
+    ) -> Result<Vec<(Driver, Vec<Lap>)>> {
+        if drivers.is_empty() {
+            return Err(Error::Usage("name at least one driver".into()));
+        }
+        // Resolve every selector before fetching, so a typo costs no requests.
+        let mut picked: Vec<(u32, Driver)> = Vec::new();
+        for (i, sel) in drivers.iter().enumerate() {
+            let field = if drivers.len() == 1 {
+                "driver".to_owned()
+            } else {
+                format!("driver_{}", i + 1)
+            };
+            let (n, d) = self.resolve_entrant(e, sel, &field, cx)?;
+            if picked.iter().any(|p| p.1.id == d.id) {
+                return Err(Error::Usage(format!("{} is named twice", d.id)));
+            }
+            picked.push((n, d));
+        }
+        let mut out = Vec::new();
+        for (n, d) in picked {
+            let laps = self.openf1_laps(e, kind, key, (n, &d), cx)?;
+            if laps.is_empty() {
+                return Err(self.not_yet(e, &format!("lap times of {}", d.id), kind));
+            }
+            out.push((d, laps));
+        }
+        Ok(out)
+    }
+
+    /// Best sectors, ideal lap and speed trap per driver (OpenF1, 2023 onwards).
+    pub fn sectors(
+        &self,
+        drivers: &[String],
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+    ) -> Result<Sourced<Sectors>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let out: Vec<DriverSectors> = self
+            .drivers_laps(&e, kind, key, drivers, &mut cx)?
+            .into_iter()
+            .map(|(d, laps)| analysis::driver_sectors(d, &laps))
+            .collect();
+        let delta = match out.as_slice() {
+            [a, b] => {
+                let d = |x: Option<u64>, y: Option<u64>| x.zip(y).map(|(x, y)| x as i64 - y as i64);
+                let s = |x: Option<SectorTime>| x.map(|s| s.ms);
+                Some(SectorDelta {
+                    sector1_ms: d(s(a.sector1), s(b.sector1)),
+                    sector2_ms: d(s(a.sector2), s(b.sector2)),
+                    sector3_ms: d(s(a.sector3), s(b.sector3)),
+                    ideal_lap_ms: d(a.ideal_lap_ms, b.ideal_lap_ms),
+                    best_lap_ms: d(a.best_lap_ms, b.best_lap_ms),
+                })
+            }
+            _ => None,
+        };
+        Ok(cx.done(Sectors {
+            event: e.to_ref(),
+            session: kind,
+            drivers: out,
+            delta,
+            method: analysis::SECTORS_METHOD
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        }))
+    }
+
+    /// Overtakes of a race or sprint (OpenF1, 2023 onwards), optionally of one driver.
+    /// shortcut: no lap numbers (OpenF1 gives times only); mapping times to laps needs every
+    /// car's laps, one request each. Add if users ask.
+    pub fn overtakes(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+        driver: Option<&str>,
+    ) -> Result<Sourced<Overtakes>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        if !matches!(kind, SessionKind::Race | SessionKind::Sprint) {
+            return Err(Error::Usage(
+                "overtakes exist for race and sprint sessions only".into(),
+            ));
+        }
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let only = driver
+            .map(|sel| self.resolve_entrant(&e, sel, "driver", &mut cx))
+            .transpose()?
+            .map(|x| x.0);
+        let rows = self.openf1.overtakes(key, e.season, &mut cx.sources)?;
+        if rows.is_empty() {
+            return Err(self.not_yet(&e, "overtakes", kind));
+        }
+        let list = self.entry_list(&e, &mut cx)?;
+        let who = |n: u32| list.iter().find(|x| x.0 == n).map(|x| x.1.clone());
+        let mut cars: Vec<u32> = rows
+            .iter()
+            .flat_map(|r| [r.overtaking_driver_number, r.overtaken_driver_number])
+            .filter(|&n| only.is_none_or(|o| o == n))
+            .collect();
+        cars.sort_unstable();
+        cars.dedup();
+        let mut by_driver: Vec<OvertakeTally> = cars
+            .into_iter()
+            .map(|n| OvertakeTally {
+                car_number: n,
+                driver: who(n),
+                made: rows
+                    .iter()
+                    .filter(|r| r.overtaking_driver_number == n)
+                    .count() as u32,
+                lost: rows
+                    .iter()
+                    .filter(|r| r.overtaken_driver_number == n)
+                    .count() as u32,
+            })
+            .collect();
+        by_driver.sort_by_key(|t| (std::cmp::Reverse(t.made), t.lost, t.car_number));
+        let involves = |a: u32, b: u32| only.is_none_or(|n| n == a || n == b);
+        let overtakes = rows
+            .into_iter()
+            .filter(|r| involves(r.overtaking_driver_number, r.overtaken_driver_number))
+            .map(|r| Overtake {
+                time: r.date,
+                position: r.position,
+                overtaking_car: r.overtaking_driver_number,
+                overtaking: who(r.overtaking_driver_number),
+                overtaken_car: r.overtaken_driver_number,
+                overtaken: who(r.overtaken_driver_number),
+            })
+            .collect();
+        Ok(cx.done(Overtakes {
+            event: e.to_ref(),
+            session: kind,
+            overtakes,
+            by_driver,
+            method: analysis::OVERTAKES_METHOD
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
         }))
     }
 

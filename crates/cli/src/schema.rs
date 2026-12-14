@@ -140,6 +140,18 @@ pub const KINDS: &[Kind] = &[
         schema: || schema_for!(Envelope<Pace>),
     },
     Kind {
+        name: "sectors",
+        command: "f1 sectors",
+        description: "Best sectors, ideal lap and speed trap per driver, with method notes",
+        schema: || schema_for!(Envelope<Sectors>),
+    },
+    Kind {
+        name: "overtakes",
+        command: "f1 overtakes",
+        description: "Overtakes in a race or sprint, with counts per driver and method notes",
+        schema: || schema_for!(Envelope<Overtakes>),
+    },
+    Kind {
         name: "pitstops",
         command: "f1 pitstops",
         description: "Pit stops of a race",

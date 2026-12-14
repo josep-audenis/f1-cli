@@ -318,6 +318,39 @@ pub enum Cmd {
         session: SessionArg,
     },
 
+    /// Best sectors, ideal lap and speed trap per driver (2023 onwards).
+    #[command(
+        after_help = "The ideal lap sums the three best sectors, possibly from different laps. Two\ndrivers add a delta row (first minus second).\n\nExamples:\n  f1 sectors NOR PIA\n  f1 sectors LEC HAM -e monza -s 2025 --session q"
+    )]
+    Sectors {
+        /// Driver selectors (two give a delta).
+        #[arg(required = true)]
+        drivers: Vec<String>,
+        /// Event selector [default: last].
+        #[arg(short, long)]
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+    },
+
+    /// Overtakes in a race or sprint, with a made/lost count per driver (2023 onwards).
+    #[command(
+        after_help = "OpenF1 counts every position exchange, including those from pit stops and\npenalties, and its data may be incomplete. See `method` in the JSON.\n\nExamples:\n  f1 overtakes\n  f1 overtakes monza -s 2025 --driver LEC\n  f1 overtakes china -s 2025 --session sprint"
+    )]
+    Overtakes {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+        /// Only overtakes made or lost by this driver.
+        #[arg(short, long)]
+        driver: Option<String>,
+    },
+
     /// Pit stops of a race (2011 onwards).
     Pitstops {
         /// Event selector [default: last].

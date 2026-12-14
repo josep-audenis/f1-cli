@@ -1,5 +1,6 @@
 //! OpenF1 (<https://openf1.org>): session-level timing data, 2023 onwards: sprint
-//! qualifying classifications, laps with sectors, stints, weather and race control.
+//! qualifying classifications, laps with sectors, car telemetry, stints, weather, race
+//! control and overtakes.
 //! Data licence: CC BY-NC-SA 4.0, non-commercial use. Historical data needs no auth.
 
 use std::time::Duration;
@@ -127,6 +128,14 @@ struct RaceControlDto {
     sector: Option<u32>,
     driver_number: Option<u32>,
     message: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OvertakeRow {
+    pub date: Timestamp,
+    pub position: u32,
+    pub overtaking_driver_number: u32,
+    pub overtaken_driver_number: u32,
 }
 
 /// One row of a qualifying-type session classification.
@@ -290,6 +299,18 @@ impl OpenF1 {
                 message: r.message,
             })
             .collect())
+    }
+
+    pub fn overtakes(
+        &self,
+        session_key: u32,
+        year: u16,
+        s: &mut Sources,
+    ) -> Result<Vec<OvertakeRow>> {
+        let key = format!("overtakes?session_key={session_key}");
+        let mut rows: Vec<OvertakeRow> = parse("overtakes", self.f.get(&key, Some(year), s)?)?;
+        rows.sort_by_key(|r| r.date);
+        Ok(rows)
     }
 
     pub fn qualifying_classification(

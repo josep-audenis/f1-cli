@@ -189,6 +189,20 @@ fn run(cli: &Cli, style: &Style) -> Result<()> {
                     season,
                     session,
                 } => commands::pace(&e, drivers, event, season.sel(), session.sel())?,
+                Cmd::Sectors {
+                    drivers,
+                    event,
+                    season,
+                    session,
+                } => commands::sectors(&e, drivers, event, season.sel(), session.sel())?,
+                Cmd::Overtakes {
+                    event,
+                    season,
+                    session,
+                    driver,
+                } => {
+                    commands::overtakes(&e, event, season.sel(), session.sel(), driver.as_deref())?
+                }
                 Cmd::Pitstops { event, season } => commands::pitstops(&e, event, season.sel())?,
                 Cmd::Circuit { circuit } => commands::circuit(&e, circuit)?,
                 Cmd::Cache { action } => cache(&e, action, g)?,
@@ -325,7 +339,7 @@ fn about(g: &Global) -> Result<Report> {
                 name: "OpenF1".into(),
                 url: "https://openf1.org".into(),
                 license: f1_cli_engine::OPENF1_LICENSE.into(),
-                coverage: "Sprint qualifying, laps with sectors, telemetry, stints, weather, race control: 2023 onwards".into(),
+                coverage: "Sprint qualifying, laps with sectors, telemetry, stints, weather, race control, overtakes: 2023 onwards".into(),
             },
         ],
         disclaimer: args::DATA_NOTICE.replace('\n', " "),

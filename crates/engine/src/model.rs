@@ -484,6 +484,80 @@ pub struct Pace {
     pub method: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct SectorTime {
+    pub ms: u64,
+    /// Lap the time was set on.
+    pub lap: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct DriverSectors {
+    pub driver: Driver,
+    pub laps: u32,
+    pub best_lap_ms: Option<u64>,
+    pub best_lap: Option<u32>,
+    pub sector1: Option<SectorTime>,
+    pub sector2: Option<SectorTime>,
+    pub sector3: Option<SectorTime>,
+    /// Sum of the three best sectors; `None` if one is missing.
+    pub ideal_lap_ms: Option<u64>,
+    /// Highest speed-trap reading of the session.
+    pub top_speed_trap_kph: Option<u32>,
+}
+
+/// First driver minus second.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SectorDelta {
+    pub sector1_ms: Option<i64>,
+    pub sector2_ms: Option<i64>,
+    pub sector3_ms: Option<i64>,
+    pub ideal_lap_ms: Option<i64>,
+    pub best_lap_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Sectors {
+    pub event: EventRef,
+    pub session: SessionKind,
+    pub drivers: Vec<DriverSectors>,
+    /// Two drivers only.
+    pub delta: Option<SectorDelta>,
+    pub method: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Overtake {
+    #[schemars(with = "String")]
+    pub time: Timestamp,
+    /// Position the overtaking car gained.
+    pub position: u32,
+    pub overtaking_car: u32,
+    /// `None` for a car without a classified entry this weekend.
+    pub overtaking: Option<Driver>,
+    pub overtaken_car: u32,
+    pub overtaken: Option<Driver>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct OvertakeTally {
+    pub car_number: u32,
+    pub driver: Option<Driver>,
+    pub made: u32,
+    pub lost: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Overtakes {
+    pub event: EventRef,
+    pub session: SessionKind,
+    /// Oldest first.
+    pub overtakes: Vec<Overtake>,
+    /// Most overtakes made first.
+    pub by_driver: Vec<OvertakeTally>,
+    pub method: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct PitStop {
     pub driver: Driver,

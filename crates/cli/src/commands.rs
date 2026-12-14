@@ -1118,3 +1118,141 @@ pub fn pitstops(e: &Engine, event: &Option<String>, season: SeasonSel) -> Result
     r.csv = Some(0);
     Ok(r)
 }
+
+fn signed_s(ms: Option<i64>) -> String {
+    ms.map(|v| format!("{:+.3}", v as f64 / 1000.0))
+        .unwrap_or_default()
+}
+
+pub fn sectors(
+    e: &Engine,
+    drivers: &[String],
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+) -> Result<Report> {
+    let (mut r, p) = Report::new(
+        "sectors",
+        e.sectors(drivers, season, &event_sel(event), session)?,
+        e.now(),
+    )?;
+    let t = |ms: Option<u64>| ms.map(duration_ms).unwrap_or_default();
+    let s = |x: Option<SectorTime>| t(x.map(|x| x.ms));
+    let mut rows: Vec<Vec<String>> = p
+        .drivers
+        .iter()
+        .map(|d| {
+            vec![
+                opt(d.driver.code.clone()),
+                driver_name(&d.driver),
+                s(d.sector1),
+                s(d.sector2),
+                s(d.sector3),
+                t(d.ideal_lap_ms),
+                t(d.best_lap_ms),
+                opt(d.best_lap),
+                opt(d.top_speed_trap_kph),
+            ]
+        })
+        .collect();
+    if let Some(dl) = &p.delta {
+        rows.push(vec![
+            "Δ".into(),
+            "first − second".into(),
+            signed_s(dl.sector1_ms),
+            signed_s(dl.sector2_ms),
+            signed_s(dl.sector3_ms),
+            signed_s(dl.ideal_lap_ms),
+            signed_s(dl.best_lap_ms),
+            String::new(),
+            String::new(),
+        ]);
+    }
+    r.sections.push(Section::table(
+        heading(&p.event, p.session, "Best sectors"),
+        vec![
+            col("code", "Code"),
+            col("driver", "Driver"),
+            num("sector1", "S1"),
+            num("sector2", "S2"),
+            num("sector3", "S3"),
+            num("ideal_lap", "Ideal"),
+            num("best_lap", "Best"),
+            num("best_lap_number", "Lap"),
+            num("speed_trap_kph", "Trap"),
+        ],
+        rows,
+    ));
+    Ok(r)
+}
+
+pub fn overtakes(
+    e: &Engine,
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+    driver: Option<&str>,
+) -> Result<Report> {
+    let (mut r, o) = Report::new(
+        "overtakes",
+        e.overtakes(season, &event_sel(event), session, driver)?,
+        e.now(),
+    )?;
+    let car = |d: &Option<Driver>, n: u32| {
+        d.as_ref()
+            .and_then(|d| d.code.clone())
+            .unwrap_or_else(|| format!("#{n}"))
+    };
+    let tally = o
+        .by_driver
+        .iter()
+        .map(|t| {
+            vec![
+                car(&t.driver, t.car_number),
+                t.driver.as_ref().map(driver_name).unwrap_or_default(),
+                t.made.to_string(),
+                t.lost.to_string(),
+            ]
+        })
+        .collect();
+    r.sections.push(Section::table(
+        heading(
+            &o.event,
+            o.session,
+            "Overtakes (incl. pit stops and penalties)",
+        ),
+        vec![
+            col("code", "Code"),
+            col("driver", "Driver"),
+            num("made", "Made"),
+            num("lost", "Lost"),
+        ],
+        tally,
+    ));
+    let rows = o
+        .overtakes
+        .iter()
+        .map(|x| {
+            vec![
+                local_time(x.time),
+                x.time.to_string(),
+                x.position.to_string(),
+                car(&x.overtaking, x.overtaking_car),
+                car(&x.overtaken, x.overtaken_car),
+            ]
+        })
+        .collect();
+    r.sections.push(Section::table(
+        None,
+        vec![
+            col("local_time", "Time"),
+            csv_only("time"),
+            num("position", "For P"),
+            col("overtaking", "Overtaking"),
+            col("overtaken", "Overtaken"),
+        ],
+        rows,
+    ));
+    r.csv = Some(1);
+    Ok(r)
+}

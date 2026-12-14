@@ -3,7 +3,53 @@
 
 use jiff::Timestamp;
 
-use crate::model::{Driver, DriverPace, Lap, RaceControlMessage, StintPace, TelemetrySample};
+use crate::model::{
+    Driver, DriverPace, DriverSectors, Lap, RaceControlMessage, SectorTime, StintPace,
+    TelemetrySample,
+};
+
+/// What sector numbers mean. Shipped with every `Sectors` output.
+pub const SECTORS_METHOD: &[&str] = &[
+    "Best sectors are the minimum over every lap with that sector timed, including pit-out laps, laps under safety car and laps later deleted for track limits.",
+    "The ideal lap is the sum of the three best sectors, which may come from different laps.",
+];
+
+/// What overtake numbers mean. Shipped with every `Overtakes` output.
+pub const OVERTAKES_METHOD: &[&str] = &[
+    "OpenF1 counts every position exchange between two cars: on-track passes, and changes from pit stops or post-race penalties. Its data may be incomplete.",
+    "Overtakes are published for race and sprint sessions only.",
+];
+
+/// Best sectors, best lap and ideal lap of one driver.
+pub fn driver_sectors(driver: Driver, laps: &[Lap]) -> DriverSectors {
+    let best = |f: fn(&Lap) -> Option<u64>| {
+        laps.iter()
+            .filter_map(|l| {
+                Some(SectorTime {
+                    ms: f(l)?,
+                    lap: l.lap,
+                })
+            })
+            .min_by_key(|s| s.ms)
+    };
+    let (s1, s2, s3) = (
+        best(|l| l.sector1_ms),
+        best(|l| l.sector2_ms),
+        best(|l| l.sector3_ms),
+    );
+    let lap = best(|l| l.time_ms);
+    DriverSectors {
+        driver,
+        laps: laps.len() as u32,
+        best_lap_ms: lap.map(|x| x.ms),
+        best_lap: lap.map(|x| x.lap),
+        sector1: s1,
+        sector2: s2,
+        sector3: s3,
+        ideal_lap_ms: s1.zip(s2).zip(s3).map(|((a, b), c)| a.ms + b.ms + c.ms),
+        top_speed_trap_kph: laps.iter().filter_map(|l| l.speed_trap_kph).max(),
+    }
+}
 
 /// What telemetry values mean. Shipped with every `LapTelemetry` output.
 pub const TELEMETRY_METHOD: &[&str] = &[
@@ -337,6 +383,43 @@ mod tests {
         assert_eq!(median(&[3, 1, 2, 4]), Some(3)); // (2 + 3) / 2, rounded up
         assert_eq!(stdev(&[5]), None);
         assert_eq!(ols(&[(1.0, 1.0), (1.0, 2.0), (1.0, 3.0)]), None);
+    }
+
+    #[test]
+    fn best_sectors_and_ideal_lap() {
+        let l = |n, t: Option<u64>, s: [Option<u64>; 3], trap| Lap {
+            sector1_ms: s[0],
+            sector2_ms: s[1],
+            sector3_ms: s[2],
+            speed_trap_kph: trap,
+            ..Lap::basic(n, None, t)
+        };
+        let laps = [
+            l(
+                1,
+                Some(9_000),
+                [Some(3_000), Some(3_000), Some(3_000)],
+                Some(300),
+            ),
+            l(
+                2,
+                Some(8_900),
+                [Some(2_900), Some(3_100), Some(2_900)],
+                Some(310),
+            ),
+            l(3, None, [Some(3_100), Some(2_800), None], None),
+        ];
+        let s = driver_sectors(fake_driver(), &laps);
+        assert_eq!(
+            (s.best_lap, s.best_lap_ms, s.laps),
+            (Some(2), Some(8_900), 3)
+        );
+        assert_eq!(s.sector2, Some(SectorTime { ms: 2_800, lap: 3 }));
+        assert_eq!(s.ideal_lap_ms, Some(2_900 + 2_800 + 2_900));
+        assert_eq!(s.top_speed_trap_kph, Some(310));
+        // A sector never timed leaves no ideal lap.
+        let s = driver_sectors(fake_driver(), &laps[2..]);
+        assert_eq!((s.sector3, s.ideal_lap_ms, s.best_lap), (None, None, None));
     }
 
     fn fake_driver() -> Driver {

@@ -616,3 +616,62 @@ fn telemetry_of_fastest_lap_with_delta_at_the_line() {
         Err(Error::Usage(_))
     ));
 }
+
+#[test]
+fn sectors_and_delta() {
+    let e = offline();
+    let monza = "monza".parse().unwrap();
+    let s = e
+        .sectors(
+            &["NOR".into(), "PIA".into()],
+            SeasonSel::Year(2025),
+            &monza,
+            None,
+        )
+        .unwrap()
+        .data;
+    let nor = &s.drivers[0];
+    assert_eq!((nor.best_lap, nor.best_lap_ms), (Some(53), Some(80_901)));
+    let parts = [nor.sector1, nor.sector2, nor.sector3].map(|x| x.unwrap().ms);
+    assert_eq!(nor.ideal_lap_ms, Some(parts.iter().sum()));
+    assert!(nor.ideal_lap_ms <= nor.best_lap_ms);
+    let d = s.delta.unwrap();
+    assert_eq!(d.best_lap_ms, Some(80_901 - 81_245));
+    assert!(!s.method.is_empty());
+}
+
+#[test]
+fn overtakes_with_tally_and_driver_filter() {
+    let e = offline();
+    let monza: EventSel = "monza".parse().unwrap();
+    let o = e
+        .overtakes(SeasonSel::Year(2025), &monza, None, None)
+        .unwrap()
+        .data;
+    let n = o.overtakes.len() as u32;
+    assert!(n > 0);
+    // Every overtake has one maker and one loser.
+    assert_eq!(o.by_driver.iter().map(|t| t.made).sum::<u32>(), n);
+    assert_eq!(o.by_driver.iter().map(|t| t.lost).sum::<u32>(), n);
+    assert!(o.by_driver.windows(2).all(|w| w[0].made >= w[1].made));
+    assert!(o.overtakes.windows(2).all(|w| w[0].time <= w[1].time));
+
+    let lec = e
+        .overtakes(SeasonSel::Year(2025), &monza, None, Some("LEC"))
+        .unwrap()
+        .data;
+    assert_eq!(lec.by_driver.len(), 1);
+    let t = &lec.by_driver[0];
+    assert_eq!(t.driver.as_ref().unwrap().id, "leclerc");
+    assert_eq!(t.made + t.lost, lec.overtakes.len() as u32);
+
+    assert!(matches!(
+        e.overtakes(
+            SeasonSel::Year(2025),
+            &monza,
+            Some(SessionKind::Qualifying),
+            None
+        ),
+        Err(Error::Usage(_))
+    ));
+}

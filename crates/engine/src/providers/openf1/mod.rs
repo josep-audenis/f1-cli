@@ -132,6 +132,13 @@ struct RaceControlDto {
 }
 
 #[derive(Debug, Deserialize)]
+struct LocationDto {
+    date: Timestamp,
+    x: f64,
+    y: f64,
+}
+
+#[derive(Debug, Deserialize)]
 struct IntervalDto {
     date: Timestamp,
     /// Seconds, or a string such as "+1 LAP" for a lapped car.
@@ -321,6 +328,34 @@ impl OpenF1 {
                 brake: r.brake.map(|b| b > 0.0),
                 drs: r.drs,
             })
+            .collect())
+    }
+
+    /// Car positions (x, y, in OpenF1's track units) between `from` and `to`, oldest first.
+    /// The request window is widened to whole seconds, then trimmed.
+    pub fn location(
+        &self,
+        session_key: u32,
+        driver_number: u32,
+        (from, to): (Timestamp, Timestamp),
+        year: u16,
+        s: &mut Sources,
+    ) -> Result<Vec<(Timestamp, f64, f64)>> {
+        let sec =
+            |x: i64| Timestamp::from_second(x).map(|t| t.strftime("%Y-%m-%dT%H:%M:%S").to_string());
+        let (a, b) = (
+            sec(from.as_second()).map_err(|e| Error::provider(PROVIDER, e.to_string()))?,
+            sec(to.as_second() + 1).map_err(|e| Error::provider(PROVIDER, e.to_string()))?,
+        );
+        let key = format!(
+            "location?date%3C={b}&date%3E={a}&driver_number={driver_number}&session_key={session_key}"
+        );
+        let mut rows: Vec<LocationDto> = parse("location", self.f.get(&key, Some(year), s)?)?;
+        rows.sort_by_key(|r| r.date);
+        Ok(rows
+            .into_iter()
+            .filter(|r| from <= r.date && r.date <= to)
+            .map(|r| (r.date, r.x, r.y))
             .collect())
     }
 

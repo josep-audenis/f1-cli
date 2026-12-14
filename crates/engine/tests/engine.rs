@@ -748,6 +748,19 @@ fn replay_frames_follow_the_race() {
     assert_eq!((hul.laps_completed, hul.gap_to_leader_ms), (0, None));
     assert!(!f.method.is_empty());
 
+    // Map: the outline is one lap, and every running car (19; HUL did not start) is
+    // placed inside its bounding box.
+    let track = r.track.as_ref().unwrap();
+    assert!(track.points.len() > 200);
+    let (xs, ys): (Vec<f64>, Vec<f64>) = track.points.iter().map(|p| (p.1, p.2)).unzip();
+    let within = |v: f64, a: &[f64]| {
+        a.iter().cloned().fold(f64::MAX, f64::min) <= v
+            && v <= a.iter().cloned().fold(f64::MIN, f64::max)
+    };
+    let at = r.car_positions(r.time_after_lap(20).unwrap());
+    assert_eq!(at.len(), 19);
+    assert!(at.iter().all(|&(_, x, y)| within(x, &xs) && within(y, &ys)));
+
     let f = r.frame(r.end().unwrap(), false);
     let top: Vec<_> = f.cars.iter().take(3).map(code).collect();
     assert_eq!(top, ["VER", "NOR", "PIA"]);

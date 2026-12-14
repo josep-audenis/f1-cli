@@ -14,7 +14,7 @@ use crate::http::Http;
 use crate::model::*;
 use crate::providers::jolpica::{self, Jolpica};
 use crate::providers::openf1::{self, LapRow, OpenF1, StintRow};
-use crate::replay::{CarLaps, Replay};
+use crate::replay::{CarLaps, Replay, Track};
 use crate::resolve::{Candidate, pick};
 use crate::{Error, Result};
 
@@ -734,7 +734,7 @@ impl Engine {
             }
         }
         // Recompute lap ends now that each car has all its laps.
-        let cars = cars
+        let cars: Vec<CarLaps> = cars
             .into_iter()
             .map(|c| CarLaps::new(c.number, c.driver, c.laps))
             .collect();
@@ -746,6 +746,31 @@ impl Engine {
             .collect();
         let race_control = self.openf1.race_control(key, e.season, &mut cx.sources)?;
         let weather = self.openf1.weather(key, e.season, &mut cx.sources)?;
+        // Reference path for the map: the fastest timed lap of the session (one request).
+        let fastest = cars
+            .iter()
+            .flat_map(|c: &CarLaps| c.laps.iter().map(move |l| (c.number, l)))
+            .filter(|(_, l)| l.lap > 1 && l.pit_out_lap != Some(true) && l.start.is_some())
+            .filter_map(|(n, l)| Some((l.time_ms?, n, l)))
+            .min_by_key(|x| x.0);
+        let track = match fastest {
+            Some((ms, n, l)) => {
+                let start = l.start.unwrap_or_default();
+                let end = start + SignedDuration::from_millis(ms as i64);
+                let pts = self
+                    .openf1
+                    .location(key, n, (start, end), e.season, &mut cx.sources)?;
+                (!pts.is_empty()).then(|| Track {
+                    points: pts
+                        .into_iter()
+                        .map(|(t, x, y)| ((t - start).as_millis().max(0) as u64, x, y))
+                        .collect(),
+                    lap_time_ms: ms,
+                    sectors_ms: [l.sector1_ms, l.sector2_ms, l.sector3_ms],
+                })
+            }
+            None => None,
+        };
         Ok(cx.done(Replay {
             event: e.to_ref(),
             session: kind,
@@ -753,6 +778,7 @@ impl Engine {
             positions,
             race_control,
             weather,
+            track,
         }))
     }
 

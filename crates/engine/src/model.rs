@@ -159,6 +159,18 @@ pub struct EventRef {
     pub date: Date,
 }
 
+impl Event {
+    pub fn to_ref(&self) -> EventRef {
+        EventRef {
+            season: self.season,
+            round: self.round,
+            name: self.name.clone(),
+            circuit_id: self.circuit.id.clone(),
+            date: self.date,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RaceKind {
@@ -269,6 +281,11 @@ pub struct CircuitWinner {
     pub event: EventRef,
     pub driver: Driver,
     pub team: Team,
+    /// Grid slot the winner started from (0 = pit lane).
+    pub grid: Option<u32>,
+    /// Driver who started from grid position 1. Usually the pole sitter, unless a
+    /// penalty changed the grid.
+    pub pole_start: Option<Driver>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -276,4 +293,154 @@ pub struct CircuitProfile {
     pub circuit: Circuit,
     /// Race winners at this circuit, most recent first.
     pub winners: Vec<CircuitWinner>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Lap {
+    pub lap: u32,
+    /// Running position at the end of the lap.
+    pub position: Option<u32>,
+    pub time_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct DriverLaps {
+    pub event: EventRef,
+    pub driver: Driver,
+    pub laps: Vec<Lap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct PitStop {
+    pub driver: Driver,
+    /// 1 for the driver's first stop.
+    pub stop: u32,
+    pub lap: u32,
+    /// Time from pit-lane entry to exit, as published by the provider.
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct PitStops {
+    pub event: EventRef,
+    /// In stop order (by lap).
+    pub entries: Vec<PitStop>,
+}
+
+/// One season of a driver's or team's career, from the end-of-season standings.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SeasonRecord {
+    pub season: u16,
+    /// `None` when unclassified, or (teams) before the constructors' championship (1958).
+    pub position: Option<u32>,
+    pub points: Option<f64>,
+    pub wins: Option<u32>,
+    /// Driver careers: teams driven for. Empty for team careers.
+    pub teams: Vec<Team>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct CareerTotals {
+    pub seasons: u32,
+    /// Championships won. The season in progress does not count.
+    pub titles: u32,
+    /// Grands prix entered (sprints not included).
+    pub entries: u32,
+    pub wins: u32,
+    /// Top-three finishes; for teams, every car on the podium counts.
+    pub podiums: u32,
+    /// Races started from grid position 1.
+    pub pole_starts: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct DriverCareer {
+    pub driver: Driver,
+    pub totals: CareerTotals,
+    pub seasons: Vec<SeasonRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct TeamCareer {
+    pub team: Team,
+    pub totals: CareerTotals,
+    pub seasons: Vec<SeasonRecord>,
+}
+
+/// One driver's grand prix in a head-to-head.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct H2hEntry {
+    pub qualifying: Option<u32>,
+    pub grid: Option<u32>,
+    pub position: u32,
+    pub position_text: String,
+    pub points: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct H2hRace {
+    pub event: EventRef,
+    /// `None` when the driver did not take part.
+    pub a: Option<H2hEntry>,
+    pub b: Option<H2hEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct H2hDriver {
+    pub driver: Driver,
+    /// Championship position and points (sprints included), from the standings.
+    pub position: Option<u32>,
+    pub points: Option<f64>,
+    pub wins: u32,
+    pub podiums: u32,
+    /// Grands prix where both took part and this driver finished ahead.
+    pub races_ahead: u32,
+    /// Qualifying sessions where both are classified and this driver was ahead.
+    pub qualifying_ahead: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Comparison {
+    pub season: u16,
+    pub a: H2hDriver,
+    pub b: H2hDriver,
+    pub races: Vec<H2hRace>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordKind {
+    Wins,
+    /// Races started from grid position 1.
+    PoleStarts,
+    Podiums,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct RecordEntry {
+    /// Tied counts share a rank (1, 2, 2, 4).
+    pub rank: u32,
+    /// Driver id or team id.
+    pub id: String,
+    pub name: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Records {
+    pub kind: RecordKind,
+    /// `true` when counted per team instead of per driver.
+    pub teams: bool,
+    pub entries: Vec<RecordEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct DownloadReport {
+    pub season: u16,
+    /// Completed rounds covered.
+    pub rounds: u32,
+    /// Provider responses the season needs (pages included).
+    pub requests: u32,
+    /// Of those, fetched from the network on this run (the rest were fresh in the cache).
+    pub fetched: u32,
 }

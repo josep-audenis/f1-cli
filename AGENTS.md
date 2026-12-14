@@ -50,7 +50,8 @@ output is for humans and can change.
 
 **Be gentle with providers.** They are free, volunteer-run services. Jolpica allows about
 500 requests per hour. Prefer one filtered command over loops, and do not use `--refresh`
-unless the data is known to be stale.
+unless the data is known to be stale. `--career`, `records` and `cache download` make
+many requests on first use (see the README); run them once and reuse the cache.
 
 **Licence.** Data is CC BY-NC-SA 4.0 and for non-commercial use only. Keep the
 attribution (`meta.notice`) when you pass data on.

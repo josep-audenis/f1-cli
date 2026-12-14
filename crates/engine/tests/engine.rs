@@ -8,7 +8,8 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use f1_cli_engine::model::{Outcome, RaceKind, SessionKind};
+use f1_cli_engine::cache::{Cache, Entry};
+use f1_cli_engine::model::{Lap, Outcome, RaceKind, RecordKind, SessionKind};
 use f1_cli_engine::{Engine, EngineConfig, Error, EventSel, NetworkMode, SeasonSel};
 
 const NOW: &str = "2026-12-14T12:00:00Z";
@@ -306,4 +307,156 @@ fn offline_miss_is_reported() {
         .calendar(SeasonSel::Year(2025))
         .unwrap_err();
     assert!(matches!(err, Error::OfflineMiss { .. }));
+}
+
+// ---- Phase 1.5: history, careers, head-to-head, records, laps, pit stops, download ----
+
+#[test]
+fn circuit_history_has_winner_grid_and_p1_starter() {
+    let c = offline().circuit("monaco").unwrap().data;
+    let w = c.winners.iter().find(|w| w.event.season == 2025).unwrap();
+    assert_eq!((w.driver.id.as_str(), w.grid), ("norris", Some(1)));
+    assert_eq!(w.pole_start.as_ref().unwrap().id, "norris");
+}
+
+#[test]
+fn careers_from_season_standings_and_totals() {
+    let e = offline();
+    let p = e
+        .driver_career("piastri", SeasonSel::Year(2025))
+        .unwrap()
+        .data;
+    let years: Vec<u16> = p.seasons.iter().map(|s| s.season).collect();
+    assert_eq!(years, [2023, 2024, 2025, 2026]);
+    assert_eq!(
+        (p.totals.seasons, p.totals.titles, p.totals.wins),
+        (4, 0, 9)
+    );
+    assert_eq!(p.seasons[2].position, Some(3));
+    assert_eq!(p.seasons[2].teams[0].id, "mclaren");
+
+    let h = e.team_career("haas", SeasonSel::Year(2025)).unwrap().data;
+    assert_eq!((h.totals.seasons, h.totals.wins), (11, 0));
+    assert!(
+        h.seasons
+            .iter()
+            .all(|s| s.teams.is_empty() && s.position.is_some())
+    );
+}
+
+#[test]
+fn compare_counts_head_to_head() {
+    let e = offline();
+    let c = e.compare("NOR", "PIA", SeasonSel::Year(2025)).unwrap().data;
+    assert_eq!(
+        (c.a.driver.id.as_str(), c.b.driver.id.as_str()),
+        ("norris", "piastri")
+    );
+    assert_eq!((c.a.wins, c.b.wins), (7, 7));
+    assert_eq!((c.a.races_ahead, c.b.races_ahead), (14, 10));
+    assert_eq!((c.a.qualifying_ahead, c.b.qualifying_ahead), (13, 11));
+    assert_eq!((c.a.position, c.b.position), (Some(1), Some(3)));
+    assert_eq!(c.races.len(), 24);
+    assert!(matches!(
+        e.compare("NOR", "norris", SeasonSel::Year(2025)),
+        Err(Error::Usage(_))
+    ));
+}
+
+#[test]
+fn laps_and_pit_stops() {
+    let e = offline();
+    let l = e
+        .laps("webber", SeasonSel::Year(2010), &"monaco".parse().unwrap())
+        .unwrap()
+        .data;
+    assert_eq!(l.laps.len(), 78);
+    assert_eq!(
+        l.laps[0],
+        Lap {
+            lap: 1,
+            position: Some(1),
+            time_ms: Some(86_841)
+        }
+    );
+    let p = e
+        .pit_stops(SeasonSel::Year(2025), &"monza".parse().unwrap())
+        .unwrap()
+        .data;
+    let first = &p.entries[0];
+    assert_eq!(
+        (first.driver.id.as_str(), first.lap, first.duration_ms),
+        ("lawson", 9, Some(24_156))
+    );
+    // outside provider coverage: no request is made (these are not in the fixtures)
+    assert!(matches!(
+        e.pit_stops(SeasonSel::Year(2010), &"monaco".parse().unwrap()),
+        Err(Error::NotAvailable(_))
+    ));
+    assert!(matches!(
+        e.laps("fangio", SeasonSel::Year(1955), &"1".parse().unwrap()),
+        Err(Error::NotAvailable(_))
+    ));
+}
+
+#[test]
+fn season_download_reports_progress_and_reuses_the_cache() {
+    let mut calls = Vec::new();
+    let d = offline()
+        .download_season(SeasonSel::Year(1950), &mut |done, total| {
+            calls.push((done, total))
+        })
+        .unwrap()
+        .data;
+    // calendar + drivers' standings (no constructors' title before 1958) + 7 × (results, qualifying)
+    assert_eq!((d.rounds, d.requests, d.fetched), (7, 16, 0));
+    assert_eq!(calls.len(), 15);
+    assert_eq!(calls.last(), Some(&(15, 15)));
+}
+
+#[test]
+fn records_rank_ties_and_keep_them_at_the_cut() {
+    // Obviously fake data: only the counting and ranking are under test.
+    let dir = tmp_dir("records");
+    let row = |id: &str| {
+        serde_json::json!({"position": "1", "positionText": "1", "points": "0",
+            "Driver": {"driverId": id, "givenName": "Test", "familyName": id},
+            "Constructor": {"constructorId": "fake_team", "name": "Fake Team"}})
+    };
+    let race = |round: u32, id: &str| {
+        serde_json::json!({"season": "2999", "round": round.to_string(), "raceName": "Fake Grand Prix",
+            "Circuit": {"circuitId": "fake", "circuitName": "Fake",
+                "Location": {"locality": "Nowhere", "country": "Nowhere"}},
+            "date": "2999-01-01", "Results": [row(id)]})
+    };
+    let body = serde_json::json!({"MRData": {"total": "4", "RaceTable": {"Races": [
+        race(1, "fake_a"), race(2, "fake_a"), race(3, "fake_c"), race(4, "fake_b")]}}});
+    Cache::new(&dir)
+        .put(
+            "jolpica",
+            "results/1.json?limit=100&offset=0",
+            &Entry {
+                url: "fake".into(),
+                fetched_at: NOW.parse().unwrap(),
+                body,
+            },
+        )
+        .unwrap();
+    let mut cfg = EngineConfig::new(dir.clone(), "f1cli-test");
+    cfg.network = NetworkMode::Offline;
+    cfg.now = Some(NOW.parse().unwrap());
+    let e = Engine::new(cfg).unwrap();
+
+    let r = e.records(RecordKind::Wins, false, Some(2)).unwrap().data;
+    let got: Vec<_> = r
+        .entries
+        .iter()
+        .map(|x| (x.rank, x.id.as_str(), x.count))
+        .collect();
+    assert_eq!(got, [(1, "fake_a", 2), (2, "fake_b", 1), (2, "fake_c", 1)]);
+    let one = e.records(RecordKind::Wins, false, Some(1)).unwrap().data;
+    assert_eq!(one.entries.len(), 1);
+    let teams = e.records(RecordKind::Wins, true, None).unwrap().data;
+    assert_eq!((teams.entries.len(), teams.entries[0].count), (1, 4));
+    let _ = std::fs::remove_dir_all(&dir);
 }

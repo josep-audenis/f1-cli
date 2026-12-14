@@ -37,10 +37,15 @@ Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v
 | `f1 standings [-c] [-s YEAR] [-r ROUND]` | Drivers' or constructors' (`-c`) championship |
 | `f1 results [EVENT] [-s YEAR] [--sprint]` | Race or sprint classification |
 | `f1 qualifying [EVENT] [-s YEAR] [--sprint]` | Q1/Q2/Q3 times, or SQ1/SQ2/SQ3 with `--sprint` (2023 onwards) |
-| `f1 driver DRIVER [-s YEAR]` | Driver profile and season summary |
-| `f1 team TEAM [-s YEAR]` | Constructor profile, season summary, drivers |
-| `f1 circuit CIRCUIT` | Circuit information and every winner there |
+| `f1 driver DRIVER [-s YEAR] [--career]` | Driver profile and season summary, or season-by-season career with totals |
+| `f1 team TEAM [-s YEAR] [--career]` | Constructor profile, season summary, drivers, or its whole history |
+| `f1 circuit CIRCUIT` (alias `history`) | Circuit information and every race there: winner, grid slot, who started from P1 |
+| `f1 compare A B [-s YEAR]` | Season head-to-head of two drivers, race by race |
+| `f1 records wins\|pole-starts\|podiums [--teams] [-n N]` | All-time leaders |
+| `f1 laps DRIVER [EVENT] [-s YEAR]` | One driver's lap times and positions (1996 onwards) |
+| `f1 pitstops [EVENT] [-s YEAR]` | Pit stops and their durations (2011 onwards) |
 | `f1 cache status` / `f1 cache clear` | Inspect or clear the local cache |
+| `f1 cache download [-s YEAR]` | Fetch a season for offline use; re-run to resume |
 | `f1 schema [KIND]` / `f1 schema --commands` | JSON Schemas of outputs and the command tree |
 | `f1 completions SHELL` | Shell completion script (bash, zsh, fish, powershell, elvish) |
 | `f1 about` | Version, data sources, licences, cache location |
@@ -137,6 +142,16 @@ shows the path, and `--cache-dir` / `F1_CACHE_DIR` override it.
 - If a provider is down, cached data is served with a warning on stderr.
 
 The client stays below provider rate limits and sends an identifying User-Agent.
+
+**Heavier commands.** Most commands need one to three requests. These need more on first use,
+then come from the cache:
+
+| Command | Requests |
+|---|---|
+| `driver --career`, `team --career` | One per season, plus six |
+| `records wins`, `records pole-starts` | About 12, cached for a day |
+| `records podiums` | About 36, cached for a day |
+| `cache download` | About 3 per round; laps are not included |
 
 ## Data sources and licence
 

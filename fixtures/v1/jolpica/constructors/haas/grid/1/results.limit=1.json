@@ -1,0 +1,1 @@
+{"url":"https://api.jolpi.ca/ergast/f1/constructors/haas/grid/1/results.json?limit=1","fetched_at":"2026-12-14T16:00:57.7585738Z","body":{"MRData":{"RaceTable":{"Races":[],"constructorId":"haas","grid":"1"},"limit":"1","offset":"0","series":"f1","total":"0","url":"https://api.jolpi.ca/ergast/f1/constructors/haas/grid/1/results.json","xmlns":""}}}

@@ -1,0 +1,27 @@
+---
+source: crates/cli/tests/cli.rs
+expression: "ok(&[\"qualifying\", \"china\", \"-s\", \"2025\", \"--sprint\"])"
+---
+2025 Chinese Grand Prix · Round 2 · Sprint Qualifying
+ Pos   No   Code   Driver                  Team             SQ1        SQ2        SQ3      
+───── ──── ────── ─────────────────────── ──────────────── ────────── ────────── ──────────
+   1   44   HAM    Lewis Hamilton          Ferrari          1:31.212   1:31.384   1:30.849 
+   2    1   VER    Max Verstappen          Red Bull         1:31.916   1:31.521   1:30.867 
+   3   81   PIA    Oscar Piastri           McLaren          1:31.723   1:31.362   1:30.929 
+   4   16   LEC    Charles Leclerc         Ferrari          1:31.518   1:31.561   1:31.057 
+   5   63   RUS    George Russell          Mercedes         1:31.952   1:31.346   1:31.169 
+   6    4   NOR    Lando Norris            McLaren          1:31.396   1:31.174   1:31.393 
+   7   12   ANT    Andrea Kimi Antonelli   Mercedes         1:31.999   1:31.475   1:31.738 
+   8   22   TSU    Yuki Tsunoda            RB F1 Team       1:32.316   1:31.794   1:31.773 
+   9   23   ALB    Alexander Albon         Williams         1:32.462   1:31.539   1:31.852 
+  10   18   STR    Lance Stroll            Aston Martin     1:32.327   1:31.742   1:31.982 
+  11   14   ALO    Fernando Alonso         Aston Martin     1:32.121   1:31.815            
+  12   87   BEA    Oliver Bearman          Haas F1 Team     1:32.269   1:31.978            
+  13   55   SAI    Carlos Sainz            Williams         1:32.457   1:32.325            
+  14    5   BOR    Gabriel Bortoleto       Sauber           1:32.539   1:32.564            
+  15    6   HAD    Isack Hadjar            RB F1 Team       1:32.171                       
+  16    7   DOO    Jack Doohan             Alpine F1 Team   1:32.575                       
+  17   10   GAS    Pierre Gasly            Alpine F1 Team   1:32.640                       
+  18   31   OCO    Esteban Ocon            Haas F1 Team     1:32.651                       
+  19   27   HUL    Nico Hülkenberg         Sauber           1:32.675                       
+  20   30   LAW    Liam Lawson             Red Bull         1:32.729

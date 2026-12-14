@@ -1,12 +1,14 @@
 # Fixture data notice
 
-The files under `v1/jolpica/` are responses recorded from the
-[Jolpica F1 API](https://github.com/jolpica/jolpica-f1). They are wrapped in this
-project's cache format (`{url, fetched_at, body}`).
+The files under `v1/` are responses recorded from public F1 data providers. They are
+wrapped in this project's cache format (`{url, fetched_at, body}`):
 
-The data is © its providers and licensed under
-[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) per the
-[Jolpica terms](https://github.com/jolpica/jolpica-f1/blob/main/TERMS.md). It is **not**
+- `v1/jolpica/`: the [Jolpica F1 API](https://github.com/jolpica/jolpica-f1), per its
+  [terms](https://github.com/jolpica/jolpica-f1/blob/main/TERMS.md).
+- `v1/openf1/`: [OpenF1](https://openf1.org).
+
+Both datasets are © their providers and licensed under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). They are **not**
 covered by the project's MIT licence.
 
 It is included unmodified, for non-commercial software testing only.

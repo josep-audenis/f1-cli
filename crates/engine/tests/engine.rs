@@ -195,6 +195,46 @@ fn driver_team_circuit_profiles() {
 }
 
 #[test]
+fn sprint_qualifying_from_openf1_mapped_to_canonical_ids() {
+    let e = offline();
+    let q = e
+        .sprint_qualifying(SeasonSel::Year(2025), &"china".parse().unwrap())
+        .unwrap();
+    assert_eq!(q.data.session, SessionKind::SprintQualifying);
+    let p1 = &q.data.entries[0];
+    assert_eq!(
+        (p1.position, p1.driver.id.as_str(), p1.team.id.as_str()),
+        (Some(1), "hamilton", "ferrari")
+    );
+    assert_eq!(p1.q3_ms, Some(90_849));
+    // eliminated in SQ1: no SQ2/SQ3 time
+    assert!(
+        q.data
+            .entries
+            .iter()
+            .any(|x| x.q1_ms.is_some() && x.q2_ms.is_none())
+    );
+    let providers: Vec<_> = q.sources.iter().map(|s| s.provider.as_str()).collect();
+    assert!(providers.contains(&"openf1") && providers.contains(&"jolpica"));
+    // 2023 "Sprint Shootout" counts as sprint qualifying
+    let baku = e
+        .sprint_qualifying(SeasonSel::Year(2023), &"baku".parse().unwrap())
+        .unwrap();
+    assert_eq!(baku.data.entries[0].driver.id, "leclerc");
+}
+
+#[test]
+fn sprint_qualifying_not_available_without_the_session() {
+    let e = offline();
+    for (y, ev) in [(2021, "silverstone"), (2025, "monaco")] {
+        assert!(matches!(
+            e.sprint_qualifying(SeasonSel::Year(y), &ev.parse().unwrap()),
+            Err(Error::NotAvailable(_))
+        ));
+    }
+}
+
+#[test]
 fn next_event_is_none_when_no_calendar_is_published() {
     assert!(offline().next_event().unwrap().data.is_none());
 }

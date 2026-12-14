@@ -34,7 +34,7 @@ pub struct Meta {
     pub notice: String,
 }
 
-pub const NOTICE: &str = "Data from Jolpica F1 (CC BY-NC-SA 4.0, non-commercial use). Unofficial; not associated with the Formula 1 companies.";
+pub const NOTICE: &str = "Data from Jolpica F1 and OpenF1 (CC BY-NC-SA 4.0, non-commercial use). Unofficial; not associated with the Formula 1 companies.";
 
 pub fn schema_id(kind: &str) -> String {
     format!("f1/{kind}@1")

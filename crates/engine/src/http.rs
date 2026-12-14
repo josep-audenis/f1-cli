@@ -15,6 +15,8 @@ pub struct Http {
     agent: ureq::Agent,
     /// Minimum spacing between requests; set below the provider's published burst limit.
     min_interval: Duration,
+    /// Treat HTTP 404 as an empty JSON array (OpenF1 answers "no results" that way).
+    empty_on_404: bool,
     last_request: Mutex<Option<Instant>>,
 }
 
@@ -31,8 +33,14 @@ impl Http {
             provider,
             agent,
             min_interval,
+            empty_on_404: false,
             last_request: Mutex::new(None),
         }
+    }
+
+    pub fn empty_on_404(mut self) -> Self {
+        self.empty_on_404 = true;
+        self
     }
 
     // shortcut: limits spacing within one process only; concurrent processes (CLI + MCP)
@@ -71,6 +79,7 @@ impl Http {
                         .read_to_string()
                         .map_err(|e| self.err(format!("reading response from {url}: {e}")))?;
                     match status {
+                        404 if self.empty_on_404 => return Ok(serde_json::json!([])),
                         200..=299 => {
                             return serde_json::from_str(&body)
                                 .map_err(|e| self.err(format!("invalid JSON from {url}: {e}")));
@@ -224,6 +233,21 @@ mod tests {
         let err = client().get_json(&format!("{url}/x.json")).unwrap_err();
         assert!(err.to_string().contains("HTTP 400"), "{err}");
         assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn not_found_as_empty_when_configured() {
+        let (url, _) = serve(vec![
+            resp("404 Not Found", "", r#"{"detail":"No results found."}"#),
+            resp("404 Not Found", "", ""),
+        ]);
+        let empty = client()
+            .empty_on_404()
+            .get_json(&format!("{url}/a"))
+            .unwrap();
+        assert_eq!(empty, serde_json::json!([]));
+        let err = client().get_json(&format!("{url}/b")).unwrap_err();
+        assert!(err.to_string().contains("HTTP 404"), "{err}");
     }
 
     #[test]

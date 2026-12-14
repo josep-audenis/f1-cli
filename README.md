@@ -36,7 +36,7 @@ Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v
 | `f1 calendar [-s YEAR]` | The season schedule (sprint weekends marked) |
 | `f1 standings [-c] [-s YEAR] [-r ROUND]` | Drivers' or constructors' (`-c`) championship |
 | `f1 results [EVENT] [-s YEAR] [--sprint]` | Race or sprint classification |
-| `f1 qualifying [EVENT] [-s YEAR]` | Q1/Q2/Q3 times |
+| `f1 qualifying [EVENT] [-s YEAR] [--sprint]` | Q1/Q2/Q3 times, or SQ1/SQ2/SQ3 with `--sprint` (2023 onwards) |
 | `f1 driver DRIVER [-s YEAR]` | Driver profile and season summary |
 | `f1 team TEAM [-s YEAR]` | Constructor profile, season summary, drivers |
 | `f1 circuit CIRCUIT` | Circuit information and every winner there |
@@ -142,8 +142,10 @@ The client stays below provider rate limits and sends an identifying User-Agent.
 
 - [Jolpica F1](https://github.com/jolpica/jolpica-f1) provides schedule, results and
   standings from 1950 onwards.
-- Jolpica data is licensed **CC BY-NC-SA 4.0**, for **non-commercial use**. Data you
-  fetch or export with this tool stays under those terms.
+- [OpenF1](https://openf1.org) provides sprint qualifying from 2023 onwards. Its drivers
+  and teams are mapped to Jolpica's ids by car number.
+- Both licence their data **CC BY-NC-SA 4.0**, for **non-commercial use**. Data you fetch
+  or export with this tool stays under those terms.
 - The tool queries providers directly from your machine. There is no server.
 
 The code is MIT-licensed (see [LICENSE](LICENSE)). Recorded test fixtures under

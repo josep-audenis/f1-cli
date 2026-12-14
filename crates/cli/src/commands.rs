@@ -292,19 +292,31 @@ pub fn results(
     Ok(r)
 }
 
-pub fn qualifying(e: &Engine, event: &Option<String>, season: SeasonSel) -> Result<Report> {
-    let (mut r, q) = Report::new(
-        "qualifying",
-        e.qualifying(season, &event_sel(event))?,
-        e.now(),
-    )?;
+pub fn qualifying(
+    e: &Engine,
+    event: &Option<String>,
+    season: SeasonSel,
+    sprint: bool,
+) -> Result<Report> {
+    let sel = event_sel(event);
+    let res = if sprint {
+        e.sprint_qualifying(season, &sel)?
+    } else {
+        e.qualifying(season, &sel)?
+    };
+    let (mut r, q) = Report::new("qualifying", res, e.now())?;
+    let (label, [t1, t2, t3]) = if sprint {
+        ("Sprint Qualifying", ["SQ1", "SQ2", "SQ3"])
+    } else {
+        ("Qualifying", ["Q1", "Q2", "Q3"])
+    };
     let t = |ms: Option<u64>| ms.map(duration_ms).unwrap_or_default();
     let rows = q
         .entries
         .iter()
         .map(|x| {
             vec![
-                x.position.to_string(),
+                opt(x.position),
                 opt(x.number),
                 opt(x.driver.code.clone()),
                 driver_name(&x.driver),
@@ -318,7 +330,7 @@ pub fn qualifying(e: &Engine, event: &Option<String>, season: SeasonSel) -> Resu
         .collect();
     r.sections.push(Section::table(
         Some(format!(
-            "{} {} · Round {} · Qualifying",
+            "{} {} · Round {} · {label}",
             q.event.season, q.event.name, q.event.round
         )),
         vec![
@@ -328,9 +340,9 @@ pub fn qualifying(e: &Engine, event: &Option<String>, season: SeasonSel) -> Resu
             col("driver", "Driver"),
             csv_only("driver_id"),
             col("team", "Team"),
-            num("q1", "Q1"),
-            num("q2", "Q2"),
-            num("q3", "Q3"),
+            num("q1", t1),
+            num("q2", t2),
+            num("q3", t3),
         ],
         rows,
     ));

@@ -231,7 +231,7 @@ pub fn qualifying(r: &dto::Race) -> Result<QualifyingResults> {
         .iter()
         .map(|q| {
             Ok(QualifyingResult {
-                position: num("position", &q.position)?,
+                position: Some(num("position", &q.position)?),
                 number: opt_num("number", q.number.as_ref())?,
                 driver: driver(&q.driver)?,
                 team: team(&q.constructor),
@@ -243,6 +243,7 @@ pub fn qualifying(r: &dto::Race) -> Result<QualifyingResults> {
         .collect::<Result<_>>()?;
     Ok(QualifyingResults {
         event: event_ref(r)?,
+        session: SessionKind::Qualifying,
         entries,
     })
 }

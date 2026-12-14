@@ -222,10 +222,12 @@ pub struct RaceResults {
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct QualifyingResult {
-    pub position: u32,
+    /// `None` when the provider gives no classified position (e.g. did not start).
+    pub position: Option<u32>,
     pub number: Option<u32>,
     pub driver: Driver,
     pub team: Team,
+    /// Best time per segment: Q1/Q2/Q3, or SQ1/SQ2/SQ3 for sprint qualifying.
     pub q1_ms: Option<u64>,
     pub q2_ms: Option<u64>,
     pub q3_ms: Option<u64>,
@@ -234,6 +236,8 @@ pub struct QualifyingResult {
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct QualifyingResults {
     pub event: EventRef,
+    /// `qualifying` or `sprint_qualifying`.
+    pub session: SessionKind,
     pub entries: Vec<QualifyingResult>,
 }
 

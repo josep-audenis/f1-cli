@@ -6,7 +6,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use f1_cli_engine::SeasonSel;
 
 pub const DATA_NOTICE: &str = "\
-Data: Jolpica F1 (https://github.com/jolpica/jolpica-f1), CC BY-NC-SA 4.0, non-commercial use.
+Data: Jolpica F1 (https://github.com/jolpica/jolpica-f1) and OpenF1 (https://openf1.org),
+CC BY-NC-SA 4.0, non-commercial use.
 Unofficial project, not associated with the Formula 1 companies. F1 and FORMULA 1 are
 trademarks of Formula One Licensing B.V.";
 
@@ -132,11 +133,17 @@ pub enum Cmd {
     },
 
     /// Qualifying classification with Q1/Q2/Q3 times.
+    #[command(
+        after_help = "Examples:\n  f1 qualifying monaco -s 2010\n  f1 qualifying china -s 2025 --sprint   (sprint qualifying, 2023 onwards)"
+    )]
     Qualifying {
         /// Event selector [default: last].
         event: Option<String>,
         #[command(flatten)]
         season: SeasonArg,
+        /// Sprint qualifying (SQ1/SQ2/SQ3) instead of grand prix qualifying.
+        #[arg(long)]
+        sprint: bool,
     },
 
     /// Driver profile and season summary.

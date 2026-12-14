@@ -76,6 +76,9 @@ fn engine(g: &Global) -> Result<Engine> {
     if let Ok(url) = std::env::var("F1_JOLPICA_URL") {
         cfg.jolpica_base_url = url;
     }
+    if let Ok(url) = std::env::var("F1_OPENF1_URL") {
+        cfg.openf1_base_url = url;
+    }
     Ok(Engine::new(cfg)?)
 }
 
@@ -114,7 +117,11 @@ fn run(cli: &Cli, style: &Style) -> Result<()> {
                     season,
                     sprint,
                 } => commands::results(&e, event, season.sel(), *sprint)?,
-                Cmd::Qualifying { event, season } => commands::qualifying(&e, event, season.sel())?,
+                Cmd::Qualifying {
+                    event,
+                    season,
+                    sprint,
+                } => commands::qualifying(&e, event, season.sel(), *sprint)?,
                 Cmd::Driver { driver, season } => commands::driver(&e, driver, season.sel())?,
                 Cmd::Team { team, season } => commands::team(&e, team, season.sel())?,
                 Cmd::Circuit { circuit } => commands::circuit(&e, circuit)?,
@@ -214,13 +221,22 @@ fn about(g: &Global) -> Result<Report> {
         name: "f1".into(),
         version: env!("CARGO_PKG_VERSION").into(),
         cache_dir: cache_dir.map(|d| d.display().to_string()),
-        sources: vec![schema::DataSource {
-            provider: f1_cli_engine::JOLPICA.into(),
-            name: "Jolpica F1".into(),
-            url: "https://github.com/jolpica/jolpica-f1".into(),
-            license: f1_cli_engine::JOLPICA_LICENSE.into(),
-            coverage: "Schedule, results, qualifying, standings: 1950 onwards".into(),
-        }],
+        sources: vec![
+            schema::DataSource {
+                provider: f1_cli_engine::JOLPICA.into(),
+                name: "Jolpica F1".into(),
+                url: "https://github.com/jolpica/jolpica-f1".into(),
+                license: f1_cli_engine::JOLPICA_LICENSE.into(),
+                coverage: "Schedule, results, qualifying, standings: 1950 onwards".into(),
+            },
+            schema::DataSource {
+                provider: f1_cli_engine::OPENF1.into(),
+                name: "OpenF1".into(),
+                url: "https://openf1.org".into(),
+                license: f1_cli_engine::OPENF1_LICENSE.into(),
+                coverage: "Sprint qualifying: 2023 onwards".into(),
+            },
+        ],
         disclaimer: args::DATA_NOTICE.replace('\n', " "),
     };
     let mut r = envelope_report("about", &a)?;
@@ -230,10 +246,11 @@ fn about(g: &Global) -> Result<Report> {
             ("Cache", a.cache_dir.clone().unwrap_or_default()),
             (
                 "Data",
-                format!(
-                    "Jolpica F1 <{}> — {}, non-commercial use",
-                    a.sources[0].url, a.sources[0].license
-                ),
+                a.sources
+                    .iter()
+                    .map(|s| format!("{} <{}> ({}): {}", s.name, s.url, s.license, s.coverage))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
             ),
             (
                 "Note",

@@ -12,6 +12,7 @@ use crate::fetch::{Fetcher, SourceInfo};
 use crate::http::Http;
 use crate::model::*;
 use crate::providers::jolpica::{self, Jolpica};
+use crate::providers::openf1::{self, OpenF1};
 use crate::resolve::{Candidate, pick};
 use crate::{Error, Result};
 
@@ -34,6 +35,7 @@ pub struct EngineConfig {
     /// Override the clock (reproducible runs and tests). `None` = system time.
     pub now: Option<Timestamp>,
     pub jolpica_base_url: String,
+    pub openf1_base_url: String,
 }
 
 impl EngineConfig {
@@ -44,6 +46,7 @@ impl EngineConfig {
             user_agent: user_agent.into(),
             now: None,
             jolpica_base_url: jolpica::DEFAULT_BASE_URL.to_owned(),
+            openf1_base_url: openf1::DEFAULT_BASE_URL.to_owned(),
         }
     }
 
@@ -148,6 +151,7 @@ const RACE_DURATION: SignedDuration = SignedDuration::from_hours(3);
 
 pub struct Engine {
     jolpica: Jolpica,
+    openf1: OpenF1,
     now: Timestamp,
 }
 
@@ -165,7 +169,23 @@ impl Engine {
                 now,
             },
         };
-        Ok(Engine { jolpica, now })
+        let openf1 = OpenF1 {
+            f: Fetcher {
+                provider: openf1::PROVIDER,
+                license: openf1::LICENSE,
+                base_url: cfg.openf1_base_url,
+                http: Http::new(openf1::PROVIDER, &cfg.user_agent, openf1::MIN_INTERVAL)
+                    .empty_on_404(),
+                cache: Cache::new(&cfg.cache_dir),
+                mode: cfg.network,
+                now,
+            },
+        };
+        Ok(Engine {
+            jolpica,
+            openf1,
+            now,
+        })
     }
 
     pub fn now(&self) -> Timestamp {
@@ -508,6 +528,154 @@ impl Engine {
             Some(q) if !q.entries.is_empty() => Ok(cx.done(q)),
             _ => Err(self.not_yet(&e, "qualifying results", SessionKind::Qualifying)),
         }
+    }
+
+    /// Sprint qualifying (2023 "Sprint Shootout" onwards) from OpenF1; drivers and teams
+    /// are mapped to canonical ids through the weekend's Jolpica entry list (car numbers).
+    pub fn sprint_qualifying(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+    ) -> Result<Sourced<QualifyingResults>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let Some(sq) = e
+            .sessions
+            .iter()
+            .find(|s| s.kind == SessionKind::SprintQualifying)
+        else {
+            return Err(Error::NotAvailable(format!(
+                "the {} {} had no sprint qualifying session",
+                e.season, e.name
+            )));
+        };
+        if e.season < openf1::FIRST_SEASON {
+            return Err(Error::NotAvailable(format!(
+                "sprint qualifying classifications are available from {} (OpenF1 coverage)",
+                openf1::FIRST_SEASON
+            )));
+        }
+        if !self.is_over(sq.date, sq.start) {
+            return Err(self.not_yet(
+                &e,
+                "sprint qualifying results",
+                SessionKind::SprintQualifying,
+            ));
+        }
+        let sessions = self
+            .openf1
+            .sprint_qualifying_sessions(e.season, &mut cx.sources)?;
+        let session = sessions
+            .iter()
+            .find(|s| s.start.to_zoned_datetime(TimeZone::UTC).date() == sq.date)
+            .ok_or_else(|| {
+                Error::NotAvailable(format!(
+                    "OpenF1 has no sprint qualifying session for the {} {}",
+                    e.season, e.name
+                ))
+            })?;
+        let rows = self
+            .openf1
+            .qualifying_classification(session.key, e.season, &mut cx.sources)?;
+        if rows.is_empty() {
+            return Err(self.not_yet(
+                &e,
+                "sprint qualifying results",
+                SessionKind::SprintQualifying,
+            ));
+        }
+        let entry_list = self.entry_list(&e, &mut cx)?;
+        let mut entries = rows
+            .into_iter()
+            .map(|r| {
+                let (_, driver, team) = entry_list
+                    .iter()
+                    .find(|(n, ..)| *n == r.driver_number)
+                    .ok_or_else(|| {
+                        Error::provider(
+                            openf1::PROVIDER,
+                            format!(
+                                "car #{} has no matching entry for the {} {}",
+                                r.driver_number, e.season, e.name
+                            ),
+                        )
+                    })?;
+                Ok(QualifyingResult {
+                    position: r.position,
+                    number: Some(r.driver_number),
+                    driver: driver.clone(),
+                    team: team.clone(),
+                    q1_ms: r.segments_ms[0],
+                    q2_ms: r.segments_ms[1],
+                    q3_ms: r.segments_ms[2],
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        entries.sort_by_key(|q| (q.position.is_none(), q.position));
+        Ok(cx.done(QualifyingResults {
+            event: EventRef {
+                season: e.season,
+                round: e.round,
+                name: e.name.clone(),
+                circuit_id: e.circuit.id.clone(),
+                date: e.date,
+            },
+            session: SessionKind::SprintQualifying,
+            entries,
+        }))
+    }
+
+    /// Car number → (driver, team) for an event, from the weekend's Jolpica classifications.
+    ///
+    /// shortcut: when nothing of this weekend is classified yet (right after Friday sprint
+    /// qualifying), falls back to the previous round's race entries; upgrade to an explicit
+    /// OpenF1 `drivers` → canonical id mapping if mid-season swaps make that wrong.
+    fn entry_list(&self, e: &Event, cx: &mut Cx) -> Result<Vec<(u32, Driver, Team)>> {
+        let from_race = |r: Option<RaceResults>| -> Vec<(u32, Driver, Team)> {
+            r.map(|r| {
+                r.entries
+                    .into_iter()
+                    .filter_map(|x| Some((x.number?, x.driver, x.team)))
+                    .collect()
+            })
+            .unwrap_or_default()
+        };
+        let candidates = [
+            from_race(self.jolpica.race_results(
+                e.season,
+                e.round,
+                RaceKind::Sprint,
+                &mut cx.sources,
+            )?),
+            self.jolpica
+                .qualifying(e.season, e.round, &mut cx.sources)?
+                .map(|q| {
+                    q.entries
+                        .into_iter()
+                        .filter_map(|x| Some((x.number?, x.driver, x.team)))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        ];
+        if let Some(list) = candidates.into_iter().find(|l| !l.is_empty()) {
+            return Ok(list);
+        }
+        if e.round > 1 {
+            let prev = from_race(self.jolpica.race_results(
+                e.season,
+                e.round - 1,
+                RaceKind::Race,
+                &mut cx.sources,
+            )?);
+            if !prev.is_empty() {
+                return Ok(prev);
+            }
+        }
+        Err(Error::NotAvailable(format!(
+            "no entry list available yet for the {} {}",
+            e.season, e.name
+        )))
     }
 
     /// Selectors: code ("NOR"), id ("norris"), permanent number, surname or name substring,

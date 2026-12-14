@@ -73,6 +73,10 @@ fn every_data_command_emits_a_valid_envelope() {
         ("results", &["results", "china", "-s", "2025", "--sprint"]),
         ("results", &["results", "1", "-s", "1955"]),
         ("qualifying", &["qualifying", "monaco", "-s", "2010"]),
+        (
+            "qualifying",
+            &["qualifying", "china", "-s", "2025", "--sprint"],
+        ),
         ("driver", &["driver", "NOR", "-s", "2025"]),
         ("team", &["team", "ferrari", "-s", "2025"]),
         ("circuit", &["circuit", "monaco"]),
@@ -145,6 +149,11 @@ fn table_qualifying() {
 }
 
 #[test]
+fn table_sprint_qualifying() {
+    insta::assert_snapshot!(ok(&["qualifying", "china", "-s", "2025", "--sprint"]));
+}
+
+#[test]
 fn table_calendar_and_next() {
     insta::assert_snapshot!(ok(&["calendar", "-s", "2025"]));
     insta::assert_snapshot!(ok(&["next"]));
@@ -198,6 +207,10 @@ fn exit_codes() {
     // 6 not available
     assert_eq!(code(&["results", "24", "-s", "2025", "--sprint"]).0, 6);
     assert_eq!(code(&["qualifying", "1", "-s", "1955"]).0, 6);
+    assert_eq!(
+        code(&["qualifying", "silverstone", "-s", "2021", "--sprint"]).0,
+        6
+    );
 }
 
 #[test]

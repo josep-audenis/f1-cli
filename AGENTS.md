@@ -39,6 +39,9 @@ output is for humans and can change.
 Telemetry distance is integrated from speed, so it is approximate. OpenF1 overtakes
 include position changes from pit stops and penalties.
 
+**`f1 dashboard` is for humans only** and exits 2 outside a terminal. Use `f1 next`,
+`f1 results` and `f1 standings` instead.
+
 **Replay is interactive only in a terminal.** For the state of a race after lap N, use
 `f1 replay EVENT --lap N -f json`. Its gaps come from lap timing and are good to about
 0.2 s; use `f1 gaps` when you need published intervals.

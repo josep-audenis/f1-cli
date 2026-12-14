@@ -1,6 +1,8 @@
 //! Interactive replay (ratatui). Drawing is a pure function of a frame and the view state,
 //! so it is tested on a `TestBackend` buffer; only `run` touches the real terminal.
 
+pub mod dashboard;
+
 use std::time::{Duration, Instant};
 
 use anyhow::Result;

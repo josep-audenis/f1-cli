@@ -1,0 +1,25 @@
+---
+source: crates/cli/tests/cli.rs
+expression: out
+---
+position,number,code,driver,driver_id,team,grid,laps,time_text,status,time_ms,points,fastest_lap
+1,81,PIA,Oscar Piastri,piastri,McLaren,1,56,1:30:55.026,Finished,5455026,25,
+2,4,NOR,Lando Norris,norris,McLaren,3,56,+9.748,Finished,5464774,18,1:35.454
+3,63,RUS,George Russell,russell,Mercedes,2,56,+11.097,Finished,5466123,15,
+4,1,VER,Max Verstappen,max_verstappen,Red Bull,4,56,+16.656,Finished,5471682,12,
+5,31,OCO,Esteban Ocon,ocon,Haas F1 Team,11,56,+49.969,Finished,5504995,10,
+6,12,ANT,Andrea Kimi Antonelli,antonelli,Mercedes,8,56,+53.748,Finished,5508774,8,
+7,23,ALB,Alexander Albon,albon,Williams,10,56,+56.321,Finished,5511347,6,
+8,87,BEA,Oliver Bearman,bearman,Haas F1 Team,17,56,+1:01.303,Finished,5516329,4,
+9,18,STR,Lance Stroll,stroll,Aston Martin,14,56,+1:10.204,Finished,5525230,2,
+10,55,SAI,Carlos Sainz,sainz,Williams,15,56,+1:16.387,Finished,5531413,1,
+11,6,HAD,Isack Hadjar,hadjar,RB F1 Team,7,56,+1:18.875,Finished,5533901,0,
+12,30,LAW,Liam Lawson,lawson,Red Bull,20,56,+1:21.147,Finished,5536173,0,
+13,7,DOO,Jack Doohan,doohan,Alpine F1 Team,18,56,+1:28.401,Finished,5543427,0,
+14,5,BOR,Gabriel Bortoleto,bortoleto,Sauber,19,55,+10.756,Lapped,5465782,0,
+15,27,HUL,Nico Hülkenberg,hulkenberg,Sauber,12,55,+20.226,Lapped,5475252,0,
+16,22,TSU,Yuki Tsunoda,tsunoda,RB F1 Team,9,55,+23.511,Lapped,5478537,0,
+R,14,ALO,Fernando Alonso,alonso,Aston Martin,13,4,Retired,Retired,,0,
+D,16,LEC,Charles Leclerc,leclerc,Ferrari,6,0,Disqualified,Disqualified,,0,
+D,44,HAM,Lewis Hamilton,hamilton,Ferrari,5,0,Disqualified,Disqualified,,0,
+D,10,GAS,Pierre Gasly,gasly,Alpine F1 Team,16,0,Disqualified,Disqualified,,0,

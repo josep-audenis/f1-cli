@@ -1,0 +1,5 @@
+/target
+
+# Local-only: agent instructions and internal development docs (docs/ is reserved for the public website)
+CLAUDE.md
+/dev-docs/

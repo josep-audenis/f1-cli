@@ -1,0 +1,34 @@
+---
+source: crates/cli/tests/cli.rs
+expression: "ok(&[\"standings\", \"-s\", \"2010\"])"
+---
+2010 drivers' championship · after round 19
+ Pos   Code   Driver               Team          Pts   Wins 
+───── ────── ──────────────────── ───────────── ───── ──────
+   1   VET    Sebastian Vettel     Red Bull      256      5 
+   2   ALO    Fernando Alonso      Ferrari       252      5 
+   3   WEB    Mark Webber          Red Bull      242      4 
+   4   HAM    Lewis Hamilton       McLaren       240      3 
+   5   BUT    Jenson Button        McLaren       214      2 
+   6   MAS    Felipe Massa         Ferrari       144      0 
+   7   ROS    Nico Rosberg         Mercedes      142      0 
+   8   KUB    Robert Kubica        Renault       136      0 
+   9   MSC    Michael Schumacher   Mercedes       72      0 
+  10   BAR    Rubens Barrichello   Williams       47      0 
+  11   SUT    Adrian Sutil         Force India    47      0 
+  12   KOB    Kamui Kobayashi      Sauber         32      0 
+  13   PET    Vitaly Petrov        Renault        27      0 
+  14   HUL    Nico Hülkenberg      Williams       22      0 
+  15   LIU    Vitantonio Liuzzi    Force India    21      0 
+  16   BUE    Sébastien Buemi      Toro Rosso      8      0 
+  17   DLR    Pedro de la Rosa     Sauber          6      0 
+  18   HEI    Nick Heidfeld        Sauber          6      0 
+  19   ALG    Jaime Alguersuari    Toro Rosso      5      0 
+  20   KOV    Heikki Kovalainen    Lotus           0      0 
+  21   TRU    Jarno Trulli         Lotus           0      0 
+  22   CHA    Karun Chandhok       HRT             0      0 
+  23   SEN    Bruno Senna          HRT             0      0 
+  24   DIG    Lucas di Grassi      Virgin          0      0 
+  25   GLO    Timo Glock           Virgin          0      0 
+  26   YAM    Sakon Yamamoto       HRT             0      0 
+  27   KLI    Christian Klien      HRT             0      0

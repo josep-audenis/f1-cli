@@ -1,0 +1,31 @@
+---
+source: crates/cli/tests/cli.rs
+expression: "ok(&[\"qualifying\", \"monaco\", \"-s\", \"2010\"])"
+---
+2010 Monaco Grand Prix · Round 6 · Qualifying
+ Pos   No   Code   Driver               Team          Q1         Q2         Q3       
+───── ──── ────── ──────────────────── ───────────── ────────── ────────── ──────────
+   1    6   WEB    Mark Webber          Red Bull      1:15.035   1:14.462   1:13.826 
+   2   11   KUB    Robert Kubica        Renault       1:15.045   1:14.549   1:14.120 
+   3    5   VET    Sebastian Vettel     Red Bull      1:15.110   1:14.568   1:14.227 
+   4    7   MAS    Felipe Massa         Ferrari       1:14.757   1:14.405   1:14.283 
+   5    2   HAM    Lewis Hamilton       McLaren       1:15.676   1:14.527   1:14.432 
+   6    4   ROS    Nico Rosberg         Mercedes      1:15.188   1:14.375   1:14.544 
+   7    3   MSC    Michael Schumacher   Mercedes      1:15.649   1:14.691   1:14.590 
+   8    1   BUT    Jenson Button        McLaren       1:15.623   1:15.150   1:14.637 
+   9    9   BAR    Rubens Barrichello   Williams      1:15.590   1:15.083   1:14.901 
+  10   15   LIU    Vitantonio Liuzzi    Force India   1:15.397   1:15.061   1:15.170 
+  11   10   HUL    Nico Hülkenberg      Williams      1:16.030   1:15.317            
+  12   14   SUT    Adrian Sutil         Force India   1:15.445   1:15.318            
+  13   16   BUE    Sébastien Buemi      Toro Rosso    1:15.961   1:15.413            
+  14   12   PET    Vitaly Petrov        Renault       1:15.482   1:15.576            
+  15   22   DLR    Pedro de la Rosa     Sauber        1:15.908   1:15.692            
+  16   23   KOB    Kamui Kobayashi      Sauber        1:16.175   1:15.992            
+  17   17   ALG    Jaime Alguersuari    Toro Rosso    1:16.021   1:16.176            
+  18   19   KOV    Heikki Kovalainen    Lotus         1:17.094                       
+  19   18   TRU    Jarno Trulli         Lotus         1:17.134                       
+  20   24   GLO    Timo Glock           Virgin        1:17.377                       
+  21   25   DIG    Lucas di Grassi      Virgin        1:17.864                       
+  22   21   SEN    Bruno Senna          HRT           1:18.509                       
+  23   20   CHA    Karun Chandhok       HRT           1:19.559                       
+  24    8   ALO    Fernando Alonso      Ferrari

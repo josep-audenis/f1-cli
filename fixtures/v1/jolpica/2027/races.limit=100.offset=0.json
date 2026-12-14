@@ -1,0 +1,1 @@
+{"url":"https://api.jolpi.ca/ergast/f1/2027/races.json?limit=100&offset=0","fetched_at":"2026-12-14T13:07:30.7197068Z","body":{"MRData":{"RaceTable":{"Races":[],"season":"2027"},"limit":"100","offset":"0","series":"f1","total":"0","url":"https://api.jolpi.ca/ergast/f1/2027/races.json","xmlns":""}}}

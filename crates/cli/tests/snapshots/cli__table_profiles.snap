@@ -1,0 +1,17 @@
+---
+source: crates/cli/tests/cli.rs
+expression: "ok(&[\"driver\", \"VER\", \"-s\", \"2025\"])"
+---
+Max Verstappen
+ Id           max_verstappen                              
+ Code         VER                                         
+ Number       3                                           
+ Nationality  Dutch                                       
+ Born         1997-09-30                                  
+ Info         http://en.wikipedia.org/wiki/Max_Verstappen 
+
+2025 season
+ Team      Red Bull 
+ Position  2        
+ Points    421      
+ Wins      8

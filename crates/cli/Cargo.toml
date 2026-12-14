@@ -1,0 +1,36 @@
+[package]
+name = "f1-cli"
+description = "Formula 1 data in your terminal: schedule, results, standings; scriptable JSON/CSV output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+keywords.workspace = true
+categories.workspace = true
+
+[[bin]]
+name = "f1"
+path = "src/main.rs"
+
+[dependencies]
+f1-cli-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+jiff.workspace = true
+tracing.workspace = true
+clap = { version = "4.6", features = ["derive", "env"] }
+clap_complete = "4.6"
+comfy-table = "8"
+csv = "1"
+anyhow = "1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[dev-dependencies]
+insta = "1"
+jsonschema = { version = "0.66", default-features = false }
+
+[lints]
+workspace = true

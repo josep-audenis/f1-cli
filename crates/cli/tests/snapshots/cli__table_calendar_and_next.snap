@@ -1,0 +1,31 @@
+---
+source: crates/cli/tests/cli.rs
+expression: "ok(&[\"calendar\", \"-s\", \"2025\"])"
+---
+2025 season · 24 rounds
+ Rd   Grand Prix                  Circuit         Location                 Race date    Sprint   Status 
+──── ─────────────────────────── ─────────────── ──────────────────────── ──────────── ──────── ────────
+  1   Australian Grand Prix       albert_park     Melbourne, Australia     2025-03-16            done   
+  2   Chinese Grand Prix          shanghai        Shanghai, China          2025-03-23   yes      done   
+  3   Japanese Grand Prix         suzuka          Suzuka, Japan            2025-04-06            done   
+  4   Bahrain Grand Prix          bahrain         Sakhir, Bahrain          2025-04-13            done   
+  5   Saudi Arabian Grand Prix    jeddah          Jeddah, Saudi Arabia     2025-04-20            done   
+  6   Miami Grand Prix            miami           Miami, USA               2025-05-04   yes      done   
+  7   Emilia Romagna Grand Prix   imola           Imola, Italy             2025-05-18            done   
+  8   Monaco Grand Prix           monaco          Monte Carlo, Monaco      2025-05-25            done   
+  9   Spanish Grand Prix          catalunya       Barcelona, Spain         2025-06-01            done   
+ 10   Canadian Grand Prix         villeneuve      Montreal, Canada         2025-06-15            done   
+ 11   Austrian Grand Prix         red_bull_ring   Spielberg, Austria       2025-06-29            done   
+ 12   British Grand Prix          silverstone     Silverstone, UK          2025-07-06            done   
+ 13   Belgian Grand Prix          spa             Spa, Belgium             2025-07-27   yes      done   
+ 14   Hungarian Grand Prix        hungaroring     Budapest, Hungary        2025-08-03            done   
+ 15   Dutch Grand Prix            zandvoort       Zandvoort, Netherlands   2025-08-31            done   
+ 16   Italian Grand Prix          monza           Monza, Italy             2025-09-07            done   
+ 17   Azerbaijan Grand Prix       baku            Baku, Azerbaijan         2025-09-21            done   
+ 18   Singapore Grand Prix        marina_bay      Marina Bay, Singapore    2025-10-05            done   
+ 19   United States Grand Prix    americas        Austin, USA              2025-10-19   yes      done   
+ 20   Mexico City Grand Prix      rodriguez       Mexico City, Mexico      2025-10-26            done   
+ 21   São Paulo Grand Prix        interlagos      São Paulo, Brazil        2025-11-09   yes      done   
+ 22   Las Vegas Grand Prix        vegas           Las Vegas, USA           2025-11-23            done   
+ 23   Qatar Grand Prix            losail          Lusail, Qatar            2025-11-30   yes      done   
+ 24   Abu Dhabi Grand Prix        yas_marina      Abu Dhabi, UAE           2025-12-07            done

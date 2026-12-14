@@ -719,3 +719,44 @@ fn gaps_at_lap_end_agree_with_positions() {
         Err(Error::Usage(_))
     ));
 }
+
+#[test]
+fn replay_frames_follow_the_race() {
+    let e = offline();
+    let monza: EventSel = "monza".parse().unwrap();
+    let r = e.replay(SeasonSel::Year(2025), &monza, None).unwrap().data;
+    assert_eq!(r.total_laps(), 53);
+    let code = |c: &f1_cli_engine::model::ReplayCar| {
+        c.driver
+            .as_ref()
+            .and_then(|d| d.code.clone())
+            .unwrap_or_default()
+    };
+
+    let f = r.frame(r.time_after_lap(20).unwrap(), true);
+    assert_eq!((f.lap, f.cars.len()), (21, 20));
+    assert_eq!(code(&f.cars[0]), "VER");
+    assert_eq!(f.cars[0].gap_to_leader_ms, Some(0));
+    // Cars on the lead lap have completed lap 20; HUL did not start.
+    assert!(
+        f.cars
+            .iter()
+            .filter(|c| c.laps_completed > 0)
+            .all(|c| c.laps_completed >= 19)
+    );
+    let hul = f.cars.iter().find(|c| code(c) == "HUL").unwrap();
+    assert_eq!((hul.laps_completed, hul.gap_to_leader_ms), (0, None));
+    assert!(!f.method.is_empty());
+
+    let f = r.frame(r.end().unwrap(), false);
+    let top: Vec<_> = f.cars.iter().take(3).map(code).collect();
+    assert_eq!(top, ["VER", "NOR", "PIA"]);
+    // Official margin 19.207 s; lap-start timing is good to about 0.2 s.
+    let gap = f.cars[1].gap_to_leader_ms.unwrap() as i64;
+    assert!((gap - 19_207).abs() < 300, "{gap}");
+
+    assert!(matches!(
+        e.replay(SeasonSel::Year(2025), &monza, Some(SessionKind::Qualifying)),
+        Err(Error::Usage(_))
+    ));
+}

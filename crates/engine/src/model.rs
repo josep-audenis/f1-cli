@@ -527,6 +527,46 @@ pub struct Sectors {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct ReplayCar {
+    /// Running position (OpenF1 position data at the frame time).
+    pub position: Option<u32>,
+    pub car_number: u32,
+    /// `None` for a car without a classified entry this weekend.
+    pub driver: Option<Driver>,
+    pub laps_completed: u32,
+    /// At the car's latest timing-line crossing. 0 for the leader.
+    pub gap_to_leader_ms: Option<u64>,
+    /// Laps behind the leader, for a lapped car.
+    pub laps_down: Option<u32>,
+    /// Gap to the car ahead in running order, from both cars' latest crossings.
+    pub interval_ms: Option<u64>,
+    pub last_lap_ms: Option<u64>,
+    pub best_lap_ms: Option<u64>,
+    /// Tyre on the lap in progress.
+    pub compound: Option<String>,
+    pub tyre_age: Option<u32>,
+    pub pit_stops: u32,
+}
+
+/// The state of a session at one moment.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct ReplayFrame {
+    pub event: EventRef,
+    pub session: SessionKind,
+    #[schemars(with = "String")]
+    pub time: Timestamp,
+    /// The leader's lap in progress (the last lap once the leader has finished).
+    pub lap: u32,
+    pub total_laps: u32,
+    /// In running order.
+    pub cars: Vec<ReplayCar>,
+    /// The latest race control messages, oldest first.
+    pub race_control: Vec<RaceControlMessage>,
+    pub weather: Option<WeatherSample>,
+    pub method: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct GapLap {
     pub lap: u32,
     /// Race position at the end of the lap (races only, from Jolpica).

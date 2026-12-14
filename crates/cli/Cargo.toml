@@ -27,6 +27,12 @@ comfy-table = "8"
 csv = "1"
 anyhow = "1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+ratatui = { version = "0.30.2", optional = true }
+
+[features]
+default = ["tui"]
+# Interactive views (`f1 replay`). Without it, replay prints one frame.
+tui = ["dep:ratatui"]
 
 [dev-dependencies]
 insta = "1"

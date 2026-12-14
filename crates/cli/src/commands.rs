@@ -9,7 +9,7 @@ use crate::output::{
     sparklines,
 };
 
-fn event_sel(e: &Option<String>) -> EventSel {
+pub fn event_sel(e: &Option<String>) -> EventSel {
     e.as_deref()
         .unwrap_or("last")
         .parse()
@@ -1387,4 +1387,134 @@ pub fn gaps(
     ));
     r.csv = Some(0);
     Ok(r)
+}
+
+/// The tower cells shared by the frame report and the interactive view: position, code,
+/// gap, interval, last lap, best lap, tyre, tyre age, pit stops.
+pub fn tower_cells(c: &ReplayCar) -> [String; 9] {
+    let s = |ms: Option<u64>| {
+        ms.map(|v| format!("+{:.3}", v as f64 / 1000.0))
+            .unwrap_or_default()
+    };
+    let gap = match (c.gap_to_leader_ms, c.laps_down) {
+        (Some(0), _) => "Leader".into(),
+        (_, Some(n)) => format!("+{n} lap{}", if n == 1 { "" } else { "s" }),
+        (ms, None) => s(ms),
+    };
+    [
+        opt(c.position),
+        c.driver
+            .as_ref()
+            .and_then(|d| d.code.clone())
+            .unwrap_or_else(|| format!("#{}", c.car_number)),
+        gap,
+        s(c.interval_ms),
+        c.last_lap_ms.map(duration_ms).unwrap_or_default(),
+        c.best_lap_ms.map(duration_ms).unwrap_or_default(),
+        opt(c.compound.clone()),
+        opt(c.tyre_age),
+        c.pit_stops.to_string(),
+    ]
+}
+
+/// One replay frame: after lap `lap`, or the finish.
+pub fn replay_frame(
+    e: &Engine,
+    data: f1_cli_engine::Sourced<f1_cli_engine::replay::Replay>,
+    lap: Option<u32>,
+) -> Result<Report> {
+    let r = &data.data;
+    let total = r.total_laps();
+    let t = match lap {
+        Some(0) => r.start(),
+        Some(n) if n > total => {
+            return Err(f1_cli_engine::Error::NotAvailable(format!(
+                "the {} {} had {total} laps",
+                r.event.season, r.event.name
+            ))
+            .into());
+        }
+        Some(n) => r.time_after_lap(n),
+        None => r.end(),
+    }
+    .ok_or_else(|| f1_cli_engine::Error::NotAvailable("no lap timing in this session".into()))?;
+    let frame = r.frame(t, true);
+    let (mut rep, f) = Report::new(
+        "replay",
+        f1_cli_engine::Sourced {
+            data: frame,
+            sources: data.sources,
+            resolved: data.resolved,
+        },
+        e.now(),
+    )?;
+    let rows = f
+        .cars
+        .iter()
+        .map(|c| {
+            let [pos, code, gap, int, last, best, tyre, age, pits] = tower_cells(c);
+            vec![
+                pos,
+                code,
+                gap,
+                opt(c.gap_to_leader_ms),
+                opt(c.laps_down),
+                int,
+                opt(c.interval_ms),
+                last,
+                best,
+                tyre,
+                age,
+                pits,
+            ]
+        })
+        .collect();
+    rep.sections.push(Section::table(
+        heading(
+            &f.event,
+            f.session,
+            &format!("Lap {}/{} · {}", f.lap, f.total_laps, local_time(f.time)),
+        ),
+        vec![
+            num("position", "Pos"),
+            col("code", "Code"),
+            num("gap", "Gap"),
+            csv_only("gap_to_leader_ms"),
+            csv_only("laps_down"),
+            num("interval", "Int"),
+            csv_only("interval_ms"),
+            num("last_lap", "Last"),
+            num("best_lap", "Best"),
+            col("compound", "Tyre"),
+            num("tyre_age", "Age"),
+            num("pit_stops", "Pits"),
+        ],
+        rows,
+    ));
+    if let Some(w) = &f.weather {
+        rep.sections.push(Section::kv(
+            Some("Weather".into()),
+            vec![
+                ("Air °C", opt(w.air_c)),
+                ("Track °C", opt(w.track_c)),
+                ("Rain", opt(w.rainfall)),
+            ],
+        ));
+    }
+    let rc = f
+        .race_control
+        .iter()
+        .map(|m| vec![local_time(m.time), opt(m.lap), m.message.clone()])
+        .collect();
+    rep.sections.push(Section::table(
+        Some("Race control".into()),
+        vec![
+            col("time", "Time"),
+            num("lap", "Lap"),
+            col("message", "Message"),
+        ],
+        rc,
+    ));
+    rep.csv = Some(0);
+    Ok(rep)
 }

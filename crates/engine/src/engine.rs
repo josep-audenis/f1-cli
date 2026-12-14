@@ -13,7 +13,8 @@ use crate::fetch::{Fetcher, SourceInfo};
 use crate::http::Http;
 use crate::model::*;
 use crate::providers::jolpica::{self, Jolpica};
-use crate::providers::openf1::{self, OpenF1};
+use crate::providers::openf1::{self, LapRow, OpenF1, StintRow};
+use crate::replay::{CarLaps, Replay};
 use crate::resolve::{Candidate, pick};
 use crate::{Error, Result};
 
@@ -673,12 +674,8 @@ impl Engine {
         cx: &mut Cx,
     ) -> Result<Vec<Lap>> {
         let rows = self.openf1.laps(key, number, e.season, &mut cx.sources)?;
-        let stints: Vec<_> = self
-            .openf1
-            .stints(key, e.season, &mut cx.sources)?
-            .into_iter()
-            .filter(|s| s.driver_number == number)
-            .collect();
+        let all = self.openf1.stints(key, e.season, &mut cx.sources)?;
+        let stints: Vec<&StintRow> = all.iter().filter(|s| s.driver_number == number).collect();
         let positions = match (kind, rows.is_empty()) {
             (SessionKind::Race, false) => {
                 self.jolpica
@@ -689,28 +686,74 @@ impl Engine {
         Ok(rows
             .into_iter()
             .map(|r| {
-                let st = stints.iter().find(|s| {
-                    s.lap_start.is_some_and(|a| a <= r.lap) && s.lap_end.is_none_or(|b| r.lap <= b)
-                });
-                Lap {
-                    lap: r.lap,
-                    start: r.start,
-                    position: positions
-                        .iter()
-                        .find(|p| p.lap == r.lap)
-                        .and_then(|p| p.position),
-                    time_ms: r.time_ms,
-                    sector1_ms: r.sectors_ms[0],
-                    sector2_ms: r.sectors_ms[1],
-                    sector3_ms: r.sectors_ms[2],
-                    speed_trap_kph: r.speed_trap_kph,
-                    pit_out_lap: Some(r.pit_out),
-                    stint: st.map(|s| s.stint_number),
-                    compound: st.and_then(|s| s.compound.clone()),
-                    tyre_age: st.and_then(|s| Some(s.tyre_age_at_start? + r.lap - s.lap_start?)),
-                }
+                let position = positions
+                    .iter()
+                    .find(|p| p.lap == r.lap)
+                    .and_then(|p| p.position);
+                merge_lap(r, &stints, position)
             })
             .collect())
+    }
+
+    /// Session data for a historical replay of a race or sprint (OpenF1, 2023 onwards):
+    /// every car's laps, running-order changes, race control and weather. About five
+    /// requests on first use, then served from the cache.
+    pub fn replay(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+    ) -> Result<Sourced<Replay>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        if !matches!(kind, SessionKind::Race | SessionKind::Sprint) {
+            return Err(Error::Usage(
+                "replay supports race and sprint sessions only".into(),
+            ));
+        }
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let rows = self.openf1.session_laps(key, e.season, &mut cx.sources)?;
+        if rows.is_empty() {
+            return Err(self.not_yet(&e, "lap data", kind));
+        }
+        let stints = self.openf1.stints(key, e.season, &mut cx.sources)?;
+        let list = self.entry_list(&e, &mut cx)?;
+        let mut cars: Vec<CarLaps> = Vec::new();
+        for (n, r) in rows {
+            let own: Vec<&StintRow> = stints.iter().filter(|s| s.driver_number == n).collect();
+            let lap = merge_lap(r, &own, None);
+            match cars.last_mut() {
+                Some(c) if c.number == n => c.laps.push(lap),
+                _ => cars.push(CarLaps::new(
+                    n,
+                    list.iter().find(|x| x.0 == n).map(|x| x.1.clone()),
+                    vec![lap],
+                )),
+            }
+        }
+        // Recompute lap ends now that each car has all its laps.
+        let cars = cars
+            .into_iter()
+            .map(|c| CarLaps::new(c.number, c.driver, c.laps))
+            .collect();
+        let positions = self
+            .openf1
+            .positions(key, e.season, &mut cx.sources)?
+            .into_iter()
+            .map(|p| (p.date, p.driver_number, p.position))
+            .collect();
+        let race_control = self.openf1.race_control(key, e.season, &mut cx.sources)?;
+        let weather = self.openf1.weather(key, e.season, &mut cx.sources)?;
+        Ok(cx.done(Replay {
+            event: e.to_ref(),
+            session: kind,
+            cars,
+            positions,
+            race_control,
+            weather,
+        }))
     }
 
     /// Stints of every car in a session (OpenF1, 2023 onwards).
@@ -1745,6 +1788,27 @@ impl Engine {
 }
 
 /// Sorts by count (then name) and assigns competition ranks: 1, 2, 2, 4.
+/// An OpenF1 lap with its tyre from the car's stints.
+fn merge_lap(r: LapRow, stints: &[&StintRow], position: Option<u32>) -> Lap {
+    let st = stints
+        .iter()
+        .find(|s| s.lap_start.is_some_and(|a| a <= r.lap) && s.lap_end.is_none_or(|b| r.lap <= b));
+    Lap {
+        lap: r.lap,
+        start: r.start,
+        position,
+        time_ms: r.time_ms,
+        sector1_ms: r.sectors_ms[0],
+        sector2_ms: r.sectors_ms[1],
+        sector3_ms: r.sectors_ms[2],
+        speed_trap_kph: r.speed_trap_kph,
+        pit_out_lap: Some(r.pit_out),
+        stint: st.map(|s| s.stint_number),
+        compound: st.and_then(|s| s.compound.clone()),
+        tyre_age: st.and_then(|s| Some(s.tyre_age_at_start? + r.lap - s.lap_start?)),
+    }
+}
+
 fn rank(mut v: Vec<(String, String, u32)>) -> Vec<RecordEntry> {
     v.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
     let mut out: Vec<RecordEntry> = Vec::with_capacity(v.len());

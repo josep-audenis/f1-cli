@@ -32,12 +32,16 @@ output is for humans and can change.
 - Sessions (`--session`): `fp1`, `fp2`, `fp3`, `sprint-qualifying` (`sq`), `sprint`,
   `qualifying` (`q`), `race` (default).
 
-**Analytics carry their method.** `f1 pace`, `f1 sectors`, `f1 telemetry`, `f1 gaps`
-and `f1 overtakes` return `method` notes.
+**Analytics carry their method.** `f1 pace`, `f1 sectors`, `f1 telemetry`, `f1 gaps`,
+`f1 overtakes` and `f1 replay` return `method` notes.
 `pace` also gives sample sizes (`laps_clean`) and uncertainty (`stdev_ms`,
 `slope_stderr_ms`). Pass these on with the numbers. Slopes are not fuel-corrected.
 Telemetry distance is integrated from speed, so it is approximate. OpenF1 overtakes
 include position changes from pit stops and penalties.
+
+**Replay is interactive only in a terminal.** For the state of a race after lap N, use
+`f1 replay EVENT --lap N -f json`. Its gaps come from lap timing and are good to about
+0.2 s; use `f1 gaps` when you need published intervals.
 
 **Exit codes:**
 

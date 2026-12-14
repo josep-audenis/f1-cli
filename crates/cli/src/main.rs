@@ -2,6 +2,8 @@ mod args;
 mod commands;
 mod output;
 mod schema;
+#[cfg(feature = "tui")]
+mod tui;
 
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
@@ -209,6 +211,25 @@ fn run(cli: &Cli, style: &Style) -> Result<()> {
                 } => {
                     commands::overtakes(&e, event, season.sel(), session.sel(), driver.as_deref())?
                 }
+                Cmd::Replay {
+                    event,
+                    season,
+                    session,
+                    lap,
+                } => {
+                    let data =
+                        e.replay(season.sel(), &commands::event_sel(event), session.sel())?;
+                    let interactive = lap.is_none()
+                        && g.format == Format::Table
+                        && io::stdout().is_terminal()
+                        && io::stdin().is_terminal();
+                    #[cfg(feature = "tui")]
+                    if interactive {
+                        return tui::run(&data.data);
+                    }
+                    let _ = interactive; // unused without the `tui` feature
+                    commands::replay_frame(&e, data, *lap)?
+                }
                 Cmd::Pitstops { event, season } => commands::pitstops(&e, event, season.sel())?,
                 Cmd::Circuit { circuit } => commands::circuit(&e, circuit)?,
                 Cmd::Cache { action } => cache(&e, action, g)?,
@@ -345,7 +366,7 @@ fn about(g: &Global) -> Result<Report> {
                 name: "OpenF1".into(),
                 url: "https://openf1.org".into(),
                 license: f1_cli_engine::OPENF1_LICENSE.into(),
-                coverage: "Sprint qualifying, laps with sectors, telemetry, stints, weather, race control, gaps, overtakes: 2023 onwards".into(),
+                coverage: "Sprint qualifying, laps with sectors, telemetry, stints, weather, race control, gaps, overtakes, replay: 2023 onwards".into(),
             },
         ],
         disclaimer: args::DATA_NOTICE.replace('\n', " "),

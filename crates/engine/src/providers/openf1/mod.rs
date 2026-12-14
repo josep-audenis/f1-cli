@@ -52,6 +52,7 @@ pub struct Session {
 
 #[derive(Debug, Deserialize)]
 struct LapDto {
+    driver_number: u32,
     lap_number: u32,
     date_start: Option<Timestamp>,
     duration_sector_1: Option<f64>,
@@ -169,6 +170,13 @@ pub struct IntervalRow {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct PositionRow {
+    pub date: Timestamp,
+    pub driver_number: u32,
+    pub position: u32,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct OvertakeRow {
     pub date: Timestamp,
     pub position: u32,
@@ -188,6 +196,34 @@ type Sources = Vec<SourceInfo>;
 fn parse<T: serde::de::DeserializeOwned>(what: &str, body: serde_json::Value) -> Result<T> {
     serde_json::from_value(body)
         .map_err(|e| Error::provider(PROVIDER, format!("unexpected {what} response: {e}")))
+}
+
+/// Sorted by car, then lap.
+fn lap_rows(rows: Vec<LapDto>) -> Result<Vec<(u32, LapRow)>> {
+    let ms =
+        |v: Option<f64>| seconds_to_ms(&v.map_or(serde_json::Value::Null, serde_json::Value::from));
+    let mut out = rows
+        .into_iter()
+        .map(|r| {
+            Ok((
+                r.driver_number,
+                LapRow {
+                    lap: r.lap_number,
+                    start: r.date_start,
+                    time_ms: ms(r.lap_duration)?,
+                    sectors_ms: [
+                        ms(r.duration_sector_1)?,
+                        ms(r.duration_sector_2)?,
+                        ms(r.duration_sector_3)?,
+                    ],
+                    speed_trap_kph: r.st_speed,
+                    pit_out: r.is_pit_out_lap,
+                },
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    out.sort_by_key(|(n, l)| (*n, l.lap));
+    Ok(out)
 }
 
 fn seconds_to_ms(v: &serde_json::Value) -> Result<Option<u64>> {
@@ -227,29 +263,34 @@ impl OpenF1 {
         s: &mut Sources,
     ) -> Result<Vec<LapRow>> {
         let key = format!("laps?driver_number={driver_number}&session_key={session_key}");
-        let rows: Vec<LapDto> = parse("laps", self.f.get(&key, Some(year), s)?)?;
-        let ms = |v: Option<f64>| {
-            seconds_to_ms(&v.map_or(serde_json::Value::Null, serde_json::Value::from))
-        };
-        let mut out = rows
+        Ok(lap_rows(parse("laps", self.f.get(&key, Some(year), s)?)?)?
             .into_iter()
-            .map(|r| {
-                Ok(LapRow {
-                    lap: r.lap_number,
-                    start: r.date_start,
-                    time_ms: ms(r.lap_duration)?,
-                    sectors_ms: [
-                        ms(r.duration_sector_1)?,
-                        ms(r.duration_sector_2)?,
-                        ms(r.duration_sector_3)?,
-                    ],
-                    speed_trap_kph: r.st_speed,
-                    pit_out: r.is_pit_out_lap,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        out.sort_by_key(|l| l.lap);
-        Ok(out)
+            .map(|x| x.1)
+            .collect())
+    }
+
+    /// Laps of every car in a session (one request), as (car number, lap).
+    pub fn session_laps(
+        &self,
+        session_key: u32,
+        year: u16,
+        s: &mut Sources,
+    ) -> Result<Vec<(u32, LapRow)>> {
+        let key = format!("laps?session_key={session_key}");
+        lap_rows(parse("laps", self.f.get(&key, Some(year), s)?)?)
+    }
+
+    /// Running-order changes of a session, oldest first.
+    pub fn positions(
+        &self,
+        session_key: u32,
+        year: u16,
+        s: &mut Sources,
+    ) -> Result<Vec<PositionRow>> {
+        let key = format!("position?session_key={session_key}");
+        let mut rows: Vec<PositionRow> = parse("position", self.f.get(&key, Some(year), s)?)?;
+        rows.sort_by_key(|r| r.date);
+        Ok(rows)
     }
 
     /// Car channels of one car between two instants (one request per lap).

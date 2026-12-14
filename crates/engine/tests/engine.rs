@@ -675,3 +675,47 @@ fn overtakes_with_tally_and_driver_filter() {
         Err(Error::Usage(_))
     ));
 }
+
+#[test]
+fn gaps_at_lap_end_agree_with_positions() {
+    let e = offline();
+    let monza: EventSel = "monza".parse().unwrap();
+    let g = e
+        .gaps(
+            &["NOR".into(), "PIA".into()],
+            SeasonSel::Year(2025),
+            &monza,
+            None,
+        )
+        .unwrap()
+        .data;
+    let nor = &g.drivers[0];
+    assert_eq!(nor.driver.id, "norris");
+    let last = nor.laps.last().unwrap();
+    assert_eq!((last.lap, last.position), (53, Some(2)));
+    assert_eq!(last.gap_to_leader_ms, Some(19_207));
+    // Two sources agree: whenever Jolpica has a driver leading, OpenF1's gap is zero.
+    for d in &g.drivers {
+        for l in &d.laps {
+            assert!(
+                l.gap_to_leader_ms.is_some(),
+                "{} lap {}",
+                d.driver.id,
+                l.lap
+            );
+            if l.position == Some(1) {
+                assert_eq!(l.gap_to_leader_ms, Some(0), "lap {}", l.lap);
+            }
+        }
+    }
+    assert!(!g.method.is_empty());
+    assert!(matches!(
+        e.gaps(
+            &["NOR".into()],
+            SeasonSel::Year(2025),
+            &monza,
+            Some(SessionKind::Qualifying)
+        ),
+        Err(Error::Usage(_))
+    ));
+}

@@ -1,6 +1,6 @@
 //! OpenF1 (<https://openf1.org>): session-level timing data, 2023 onwards: sprint
 //! qualifying classifications, laps with sectors, car telemetry, stints, weather, race
-//! control and overtakes.
+//! control, intervals and overtakes.
 //! Data licence: CC BY-NC-SA 4.0, non-commercial use. Historical data needs no auth.
 
 use std::time::Duration;
@@ -128,6 +128,44 @@ struct RaceControlDto {
     sector: Option<u32>,
     driver_number: Option<u32>,
     message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct IntervalDto {
+    date: Timestamp,
+    /// Seconds, or a string such as "+1 LAP" for a lapped car.
+    gap_to_leader: serde_json::Value,
+    interval: serde_json::Value,
+}
+
+/// A gap as OpenF1 publishes it: seconds, or whole laps for a lapped car.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Gap {
+    Ms(u64),
+    Laps(u32),
+}
+
+impl Gap {
+    /// Numbers are seconds; "+N LAP(S)" is laps. Anything else (null included) is unknown.
+    fn parse(v: &serde_json::Value) -> Option<Gap> {
+        if let Some(s) = v.as_f64() {
+            return (s.is_finite() && s >= 0.0).then(|| Gap::Ms((s * 1000.0).round() as u64));
+        }
+        let n = v
+            .as_str()?
+            .trim()
+            .strip_prefix('+')?
+            .split_whitespace()
+            .next()?;
+        n.parse().ok().map(Gap::Laps)
+    }
+}
+
+/// One intervals sample of one car (about every 4 s, races only).
+pub struct IntervalRow {
+    pub time: Timestamp,
+    pub gap_to_leader: Option<Gap>,
+    pub interval: Option<Gap>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -301,6 +339,26 @@ impl OpenF1 {
             .collect())
     }
 
+    pub fn intervals(
+        &self,
+        session_key: u32,
+        driver_number: u32,
+        year: u16,
+        s: &mut Sources,
+    ) -> Result<Vec<IntervalRow>> {
+        let key = format!("intervals?driver_number={driver_number}&session_key={session_key}");
+        let mut rows: Vec<IntervalDto> = parse("intervals", self.f.get(&key, Some(year), s)?)?;
+        rows.sort_by_key(|r| r.date);
+        Ok(rows
+            .into_iter()
+            .map(|r| IntervalRow {
+                time: r.date,
+                gap_to_leader: Gap::parse(&r.gap_to_leader),
+                interval: Gap::parse(&r.interval),
+            })
+            .collect())
+    }
+
     pub fn overtakes(
         &self,
         session_key: u32,
@@ -340,6 +398,17 @@ impl OpenF1 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gaps() {
+        use serde_json::json;
+        assert_eq!(Gap::parse(&json!(1.2345)), Some(Gap::Ms(1235)));
+        assert_eq!(Gap::parse(&json!(0.0)), Some(Gap::Ms(0)));
+        assert_eq!(Gap::parse(&json!("+1 LAP")), Some(Gap::Laps(1)));
+        assert_eq!(Gap::parse(&json!("+3 LAPS")), Some(Gap::Laps(3)));
+        assert_eq!(Gap::parse(&json!(null)), None);
+        assert_eq!(Gap::parse(&json!("n/a")), None);
+    }
 
     #[test]
     fn durations() {

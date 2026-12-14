@@ -1256,3 +1256,62 @@ pub fn overtakes(
     r.csv = Some(1);
     Ok(r)
 }
+
+pub fn gaps(
+    e: &Engine,
+    drivers: &[String],
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+) -> Result<Report> {
+    let (mut r, g) = Report::new(
+        "gaps",
+        e.gaps(drivers, season, &event_sel(event), session)?,
+        e.now(),
+    )?;
+    let s = |ms: Option<u64>| {
+        ms.map(|v| format!("+{:.3}", v as f64 / 1000.0))
+            .unwrap_or_default()
+    };
+    let mut rows: Vec<(u32, usize, Vec<String>)> = Vec::new();
+    for (i, d) in g.drivers.iter().enumerate() {
+        for l in &d.laps {
+            let leader = match (l.gap_to_leader_ms, l.laps_down) {
+                (_, Some(n)) => format!("+{n} lap{}", if n == 1 { "" } else { "s" }),
+                (ms, None) => s(ms),
+            };
+            rows.push((
+                l.lap,
+                i,
+                vec![
+                    l.lap.to_string(),
+                    opt(d.driver.code.clone()),
+                    opt(l.position),
+                    leader,
+                    opt(l.gap_to_leader_ms),
+                    opt(l.laps_down),
+                    s(l.interval_ms),
+                    opt(l.interval_ms),
+                ],
+            ));
+        }
+    }
+    // By lap, then in the order the drivers were named.
+    rows.sort_by_key(|x| (x.0, x.1));
+    r.sections.push(Section::table(
+        heading(&g.event, g.session, "Gaps at lap end"),
+        vec![
+            num("lap", "Lap"),
+            col("code", "Code"),
+            num("position", "Pos"),
+            num("gap_to_leader", "To leader"),
+            csv_only("gap_to_leader_ms"),
+            csv_only("laps_down"),
+            num("interval", "To car ahead"),
+            csv_only("interval_ms"),
+        ],
+        rows.into_iter().map(|x| x.2).collect(),
+    ));
+    r.csv = Some(0);
+    Ok(r)
+}

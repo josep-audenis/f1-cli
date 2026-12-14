@@ -49,6 +49,7 @@ Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v
 | `f1 race-control [EVENT] [--session S]` | Flags, safety cars, penalties and other race control messages (2023 onwards) |
 | `f1 pace D1 [D2 ...] [-e EVENT] [--session S]` | Clean-lap pace and per-stint degradation slope, with sample sizes and method notes (2023 onwards) |
 | `f1 sectors D1 [D2 ...] [-e EVENT] [--session S]` | Best sectors, ideal lap (sum of best sectors) and speed trap; two drivers add a delta row (2023 onwards) |
+| `f1 gaps D1 [D2 ...] [-e EVENT] [--session S]` | Gap to the leader and to the car ahead at the end of every lap, with race position (races and sprints, 2023 onwards) |
 | `f1 overtakes [EVENT] [--session S] [--driver D]` | Overtakes in a race or sprint with made/lost counts per driver; includes position changes from pit stops and penalties (2023 onwards) |
 | `f1 pitstops [EVENT] [-s YEAR]` | Pit stops and their durations (2011 onwards) |
 | `f1 cache status` / `f1 cache clear` | Inspect or clear the local cache |

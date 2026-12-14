@@ -823,7 +823,7 @@ impl Engine {
         let out: Vec<DriverPace> = self
             .drivers_laps(&e, kind, key, drivers, &mut cx)?
             .into_iter()
-            .map(|(d, laps)| analysis::driver_pace(d, &laps, &neutral))
+            .map(|(_, d, laps)| analysis::driver_pace(d, &laps, &neutral))
             .collect();
         let median_delta_ms = match out.as_slice() {
             [a, b] => a
@@ -849,7 +849,7 @@ impl Engine {
         key: u32,
         drivers: &[String],
         cx: &mut Cx,
-    ) -> Result<Vec<(Driver, Vec<Lap>)>> {
+    ) -> Result<Vec<(u32, Driver, Vec<Lap>)>> {
         if drivers.is_empty() {
             return Err(Error::Usage("name at least one driver".into()));
         }
@@ -873,7 +873,7 @@ impl Engine {
             if laps.is_empty() {
                 return Err(self.not_yet(e, &format!("lap times of {}", d.id), kind));
             }
-            out.push((d, laps));
+            out.push((n, d, laps));
         }
         Ok(out)
     }
@@ -894,7 +894,7 @@ impl Engine {
         let out: Vec<DriverSectors> = self
             .drivers_laps(&e, kind, key, drivers, &mut cx)?
             .into_iter()
-            .map(|(d, laps)| analysis::driver_sectors(d, &laps))
+            .map(|(_, d, laps)| analysis::driver_sectors(d, &laps))
             .collect();
         let delta = match out.as_slice() {
             [a, b] => {
@@ -916,6 +916,75 @@ impl Engine {
             drivers: out,
             delta,
             method: analysis::SECTORS_METHOD
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        }))
+    }
+
+    /// Gap to the leader and to the car ahead at the end of each lap, per driver (OpenF1
+    /// intervals, races and sprints, 2023 onwards). One intervals request per driver.
+    pub fn gaps(
+        &self,
+        drivers: &[String],
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+    ) -> Result<Sourced<Gaps>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        if !matches!(kind, SessionKind::Race | SessionKind::Sprint) {
+            return Err(Error::Usage(
+                "gaps exist for race and sprint sessions only".into(),
+            ));
+        }
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let mut out = Vec::new();
+        for (n, d, laps) in self.drivers_laps(&e, kind, key, drivers, &mut cx)? {
+            let rows = self.openf1.intervals(key, n, e.season, &mut cx.sources)?;
+            if rows.is_empty() {
+                return Err(self.not_yet(&e, &format!("gaps of {}", d.id), kind));
+            }
+            let laps = laps
+                .iter()
+                .enumerate()
+                .map(|(i, l)| {
+                    // Lap end: start plus lap time, else the next lap's start.
+                    let end = l
+                        .start
+                        .zip(l.time_ms)
+                        .map(|(s, ms)| s + SignedDuration::from_millis(ms as i64))
+                        .or_else(|| laps.get(i + 1).and_then(|x| x.start));
+                    // Samples up to the lap end; OpenF1 sometimes publishes a null field, so
+                    // each field takes its last published value.
+                    let upto = &rows[..end.map_or(0, |t| rows.partition_point(|r| r.time <= t))];
+                    let leader = upto.iter().rev().find_map(|r| r.gap_to_leader);
+                    let ahead = upto.iter().rev().find_map(|r| r.interval);
+                    let ms = |g: Option<openf1::Gap>| match g {
+                        Some(openf1::Gap::Ms(x)) => Some(x),
+                        _ => None,
+                    };
+                    GapLap {
+                        lap: l.lap,
+                        position: l.position,
+                        gap_to_leader_ms: ms(leader),
+                        laps_down: match leader {
+                            Some(openf1::Gap::Laps(x)) => Some(x),
+                            _ => None,
+                        },
+                        interval_ms: ms(ahead),
+                    }
+                })
+                .collect();
+            out.push(DriverGaps { driver: d, laps });
+        }
+        Ok(cx.done(Gaps {
+            event: e.to_ref(),
+            session: kind,
+            drivers: out,
+            method: analysis::GAPS_METHOD
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),

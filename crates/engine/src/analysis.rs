@@ -14,6 +14,12 @@ pub const SECTORS_METHOD: &[&str] = &[
     "The ideal lap is the sum of the three best sectors, which may come from different laps.",
 ];
 
+/// What gap numbers mean. Shipped with every `Gaps` output.
+pub const GAPS_METHOD: &[&str] = &[
+    "Gaps are OpenF1 intervals, published about every 4 s. Each lap shows the last published value at or before the lap's end (lap start plus lap time), so a value can be a few seconds old.",
+    "A lapped car's gap is published in laps (laps_down), not seconds.",
+];
+
 /// What overtake numbers mean. Shipped with every `Overtakes` output.
 pub const OVERTAKES_METHOD: &[&str] = &[
     "OpenF1 counts every position exchange between two cars: on-track passes, and changes from pit stops or post-race penalties. Its data may be incomplete.",

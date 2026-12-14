@@ -335,6 +335,23 @@ pub enum Cmd {
         session: SessionArg,
     },
 
+    /// Gap to the leader and to the car ahead at the end of each lap (2023 onwards).
+    #[command(
+        after_help = "Races and sprints only. Gaps are sampled about every 4 s, so a lap's value can be\nup to about 4 s old. See `method` in the JSON.\n\nExamples:\n  f1 gaps NOR\n  f1 gaps NOR PIA -e monza -s 2025\n  f1 gaps VER -e china -s 2025 --session sprint"
+    )]
+    Gaps {
+        /// Driver selectors.
+        #[arg(required = true)]
+        drivers: Vec<String>,
+        /// Event selector [default: last].
+        #[arg(short, long)]
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+    },
+
     /// Overtakes in a race or sprint, with a made/lost count per driver (2023 onwards).
     #[command(
         after_help = "OpenF1 counts every position exchange, including those from pit stops and\npenalties, and its data may be incomplete. See `method` in the JSON.\n\nExamples:\n  f1 overtakes\n  f1 overtakes monza -s 2025 --driver LEC\n  f1 overtakes china -s 2025 --session sprint"

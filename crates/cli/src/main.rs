@@ -195,6 +195,12 @@ fn run(cli: &Cli, style: &Style) -> Result<()> {
                     season,
                     session,
                 } => commands::sectors(&e, drivers, event, season.sel(), session.sel())?,
+                Cmd::Gaps {
+                    drivers,
+                    event,
+                    season,
+                    session,
+                } => commands::gaps(&e, drivers, event, season.sel(), session.sel())?,
                 Cmd::Overtakes {
                     event,
                     season,
@@ -339,7 +345,7 @@ fn about(g: &Global) -> Result<Report> {
                 name: "OpenF1".into(),
                 url: "https://openf1.org".into(),
                 license: f1_cli_engine::OPENF1_LICENSE.into(),
-                coverage: "Sprint qualifying, laps with sectors, telemetry, stints, weather, race control, overtakes: 2023 onwards".into(),
+                coverage: "Sprint qualifying, laps with sectors, telemetry, stints, weather, race control, gaps, overtakes: 2023 onwards".into(),
             },
         ],
         disclaimer: args::DATA_NOTICE.replace('\n', " "),

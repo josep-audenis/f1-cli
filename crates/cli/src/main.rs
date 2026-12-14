@@ -211,6 +211,22 @@ fn run(cli: &Cli, style: &Style) -> Result<()> {
                 } => {
                     commands::overtakes(&e, event, season.sel(), session.sel(), driver.as_deref())?
                 }
+                Cmd::Dashboard => {
+                    let interactive = g.format == Format::Table
+                        && io::stdout().is_terminal()
+                        && io::stdin().is_terminal();
+                    #[cfg(feature = "tui")]
+                    if interactive {
+                        return tui::dashboard::run(&e);
+                    }
+                    let _ = interactive; // unused without the `tui` feature
+                    return Err(Error::Usage(
+                        "the dashboard is interactive and needs a terminal (and the `tui` feature); \
+                         for scripts use `f1 next`, `f1 results` and `f1 standings`"
+                            .into(),
+                    )
+                    .into());
+                }
                 Cmd::Replay {
                     event,
                     season,

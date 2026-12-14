@@ -368,6 +368,12 @@ pub enum Cmd {
         driver: Option<String>,
     },
 
+    /// The next weekend, the last race and both championships on one screen (interactive).
+    #[command(
+        after_help = "Needs a terminal. For scripts, use `f1 next`, `f1 results` and `f1 standings`."
+    )]
+    Dashboard,
+
     /// Replay a race or sprint: timing tower, tyres, race control, weather (2023 onwards).
     #[command(
         after_help = "Interactive in a terminal: space pause, + / - speed, left / right previous / next lap,\nup / down select, home restart, q quit. With --lap, -f json / csv, or when output is not a\nterminal, prints one frame instead (after lap N, or the finish).\n\nExamples:\n  f1 replay\n  f1 replay monza -s 2025\n  f1 replay monza -s 2025 --lap 20 -f json"

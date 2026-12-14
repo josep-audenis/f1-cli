@@ -16,6 +16,7 @@ mod fetch;
 mod http;
 pub mod model;
 mod providers;
+pub mod replay;
 pub mod resolve;
 
 pub use engine::{

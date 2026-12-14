@@ -100,6 +100,7 @@ fn every_data_command_emits_a_valid_envelope() {
         ),
         ("overtakes", &["overtakes", "monza", "-s", "2025"]),
         ("gaps", &["gaps", "NOR", "PIA", "-e", "monza", "-s", "2025"]),
+        ("replay", &["replay", "monza", "-s", "2025", "--lap", "20"]),
         (
             "telemetry",
             &["telemetry", "NOR", "monza", "-s", "2025", "--vs", "PIA"],
@@ -248,6 +249,7 @@ fn exit_codes() {
         code(&["overtakes", "monza", "-s", "2025", "--session", "q"]).0,
         2
     );
+    assert_eq!(code(&["replay", "monza", "-s", "2025", "--lap", "60"]).0, 6);
     assert_eq!(
         code(&["telemetry", "NOR", "monza", "-s", "2025", "--lap", "99"]).0,
         6

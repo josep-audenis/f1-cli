@@ -158,6 +158,12 @@ pub const KINDS: &[Kind] = &[
         schema: || schema_for!(Envelope<Overtakes>),
     },
     Kind {
+        name: "replay",
+        command: "f1 replay --lap N",
+        description: "The state of a race or sprint after a lap: running order, gaps, tyres, race control, weather",
+        schema: || schema_for!(Envelope<ReplayFrame>),
+    },
+    Kind {
         name: "pitstops",
         command: "f1 pitstops",
         description: "Pit stops of a race",

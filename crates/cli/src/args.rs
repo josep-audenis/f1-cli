@@ -368,6 +368,22 @@ pub enum Cmd {
         driver: Option<String>,
     },
 
+    /// Replay a race or sprint: timing tower, tyres, race control, weather (2023 onwards).
+    #[command(
+        after_help = "Interactive in a terminal: space pause, + / - speed, left / right previous / next lap,\nup / down select, home restart, q quit. With --lap, -f json / csv, or when output is not a\nterminal, prints one frame instead (after lap N, or the finish).\n\nExamples:\n  f1 replay\n  f1 replay monza -s 2025\n  f1 replay monza -s 2025 --lap 20 -f json"
+    )]
+    Replay {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+        /// Print the frame after this lap instead of replaying.
+        #[arg(long)]
+        lap: Option<u32>,
+    },
+
     /// Pit stops of a race (2011 onwards).
     Pitstops {
         /// Event selector [default: last].

@@ -1,0 +1,16 @@
+---
+source: crates/cli/src/tui/mod.rs
+expression: t.backend().to_string()
+---
+" 2099 Fake Grand Prix · Race · Lap 4/10 · 12:00:00 UTC · 10x · paused                                         "
+"┌ Timing ────────────────────────────────────────────────────────────────┐┌ Race control (newest first) ─────┐"
+"│Pos Car  Gap       Int      Last      Best      Tyre         Age Pits   ││                                  │"
+"│1   #98  Leader             1:30.000  1:29.000  FAKE         3   0      ││                                  │"
+"│2   #99  +1.500    +1.500   1:31.500  1:29.000  FAKE         3   0      ││                                  │"
+"│                                                                        │└──────────────────────────────────┘"
+"│                                                                        │┌ Weather ─────────────────────────┐"
+"│                                                                        ││Air  °C · Track  °C               │"
+"│                                                                        ││Rain  · Wind  m/s                 │"
+"│                                                                        ││Leader best 1:29.000              │"
+"└────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────┘"
+" space pause · +/- speed · ←/→ lap · ↑/↓ select · home restart · q quit                                       "

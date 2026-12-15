@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `f1 simulate` and `f1 backtest`: a pace-drift term calibrated on 2024 races, so P10 to
+  P90 now holds about 80% of real times (84% on 2025, held out). Strategy deltas are
+  unchanged.
 - `f1 backtest`: checks `f1 simulate` on a past race by fitting on its start and
   predicting the rest. Results for the 2025 season are in the README.
 - `f1 simulate`: run a different pit strategy for a driver in a past race through a

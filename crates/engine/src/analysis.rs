@@ -281,7 +281,7 @@ pub const SIM_METHOD: &[&str] = &[
     "Each run draws the model's coefficients from their fitted uncertainty, one noise value per lap and one pit loss per stop. Both strategies share the draws, so their difference is sharper than either time.",
     "Not modelled: safety cars, traffic and overtaking, track position, rivals' reactions, tyre sets already used before the race, and cliffs in tyre wear beyond the laps observed. Times exclude lap 1.",
     "Fitted on the race it simulates, so it explains rather than predicts.",
-    "The spread is too narrow. In backtests on 19 races of 2025 (`f1 backtest`), real times fell within P10 to P90 for 38% of drivers, not 80%, with a median error of 7 s over the last 40% of a race. Treat P10 to P90 as a lower bound on the uncertainty.",
+    "Each run also draws a pace drift per lap (standard deviation 490 ms) for what the model cannot see: pace management, traffic, track changes. It is calibrated on 2024 races so that 80% of real times fall within P10 to P90. On 2025 races, held out, 84% did (`f1 backtest`; see the README's Validation section). The drift is the same for both strategies, so it widens their times but not their difference.",
 ];
 
 /// What to simulate, besides the race.
@@ -372,6 +372,7 @@ pub fn simulation(
         total_laps: laps,
         laps: (2..=laps).collect(),
         pit_loss: (med, pit_sd),
+        drift: PACE_DRIFT_MS,
     };
     let strategies = [actual, proposed];
     let runs = simulate(&race, &strategies, input.runs as usize, input.seed).ok_or_else(|| {
@@ -495,6 +496,13 @@ pub fn simulation(
 /// matters when the laps cannot separate fuel from tyre wear (see `f1 backtest`).
 // shortcut: one prior for every circuit, calibrate per circuit once backtests cover more races.
 pub const FUEL_PRIOR_MS: (f64, f64) = (-60.0, 15.0);
+
+/// Pace drift per lap the model cannot see (pace management, traffic, track changes):
+/// mean and standard deviation, ms per lap. Calibrated on the 2024 backtests (16 races,
+/// 163 drivers) so that 80% of real times fall within P10 to P90; checked on 2025, which
+/// the calibration never saw. The mean is zero: the bias changed sign between seasons.
+// shortcut: one value for every circuit and stint length; per-circuit drift needs more seasons.
+pub const PACE_DRIFT_MS: (f64, f64) = (0.0, 490.0);
 
 /// Race distance: the most laps any car ran.
 fn race_laps(cars: &[CarLaps]) -> u32 {
@@ -724,6 +732,7 @@ pub fn backtest(
             total_laps: laps,
             laps: window.clone(),
             pit_loss: (loss, loss_sd),
+            drift: PACE_DRIFT_MS,
         };
         let Some(r) = simulate(&race, std::slice::from_ref(&s), runs as usize, seed) else {
             skipped.push(format!("{name}: the model could not be sampled"));

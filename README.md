@@ -168,27 +168,58 @@ first 60% of laps, and each finisher's time over the remaining green-flag laps i
 predicted from the strategy they actually ran. The prediction is then compared with what
 happened.
 
-On the 2025 season (seed 1, 500 runs; reproduce with `f1 backtest <round> -s 2025`):
+The model alone gave ranges that were far too narrow: only 36% to 38% of real times fell
+within P10 to P90. Each run now adds a pace drift per lap (mean 0, standard deviation
+490 ms) for what the model cannot see: pace management, traffic, track changes. Its size
+was fitted on 2024 only, so that 80% of real times fall within P10 to P90. 2025 was held
+out to test it.
 
-| | |
-|---|---|
-| Races | 19 of 24. Excluded: 1, 6 (every early stop under a safety car or VSC, so no pit loss to measure), 10 (late safety car), 12 and 13 (wet) |
-| Driver-races | 226 |
-| Real time within P10 to P90 | **38%** (80% if calibrated) |
-| Median absolute error | 7.2 s over the last 17 to 31 laps (about 0.3 s per lap) |
-| Mean error (real minus predicted) | +3.1 s: slightly optimistic |
-| 80th / 90th percentile of absolute error | 13.8 s / 16.4 s |
+| Season | Races | Drivers | Within P10 to P90 | Median absolute error | Median P10 to P90 width |
+|---|---|---|---|---|---|
+| 2024 (fitted) | 16 | 163 | 81% | 7.7 s | 31 s |
+| 2025 (held out) | 19 | 226 | **84%** | 7.1 s | 29 s |
 
-Best races: Saudi Arabia (64% within, 3.4 s), Japan (56%, 3.9 s), Abu Dhabi (56%, 4.4 s).
-Worst: Monaco (+43 s; drivers managed their pace under the two-stop rule), Netherlands and
-Spain (3 drivers each), Singapore (−14 s).
+Each driver is predicted over the last 17 to 31 laps. Reproduce any race with
+`f1 backtest <round> -s <season>` (seed 1, 500 runs).
+
+Races that cannot be tested are excluded and listed with their reasons by `f1 backtest`.
+The reasons are: every early stop was under a safety car or VSC (so pit loss cannot be
+measured), a late safety car, wet races, and no OpenF1 race session (Las Vegas 2024).
+
+2025 by race:
+
+| Round | Race | Drivers | Within | Median error |
+|---|---|---|---|---|
+| 2 | China | 16 | 75% | 9.0 s |
+| 3 | Japan | 18 | 100% | 3.9 s |
+| 4 | Bahrain | 19 | 100% | 5.1 s |
+| 5 | Saudi Arabia | 14 | 93% | 3.7 s |
+| 7 | Emilia Romagna | 9 | 56% | 10.4 s |
+| 8 | Monaco | 5 | 0% | 41.5 s |
+| 9 | Spain | 3 | 33% | 16.6 s |
+| 11 | Austria | 6 | 100% | 8.2 s |
+| 14 | Hungary | 9 | 89% | 6.9 s |
+| 15 | Netherlands | 3 | 33% | 17.8 s |
+| 16 | Italy | 13 | 92% | 5.0 s |
+| 17 | Azerbaijan | 17 | 47% | 13.7 s |
+| 18 | Singapore | 9 | 67% | 14.6 s |
+| 19 | United States | 16 | 100% | 5.9 s |
+| 20 | Mexico City | 11 | 100% | 7.1 s |
+| 21 | São Paulo | 16 | 100% | 6.7 s |
+| 22 | Las Vegas | 13 | 62% | 5.7 s |
+| 23 | Qatar | 13 | 100% | 9.1 s |
+| 24 | Abu Dhabi | 16 | 100% | 4.4 s |
 
 What this means:
 
-- The P50 is a reasonable estimate. The P10 to P90 range is too narrow by a factor of
-  about 2.5. Treat it as a lower bound; `simulate` says so in its `method` notes.
-- The model knows nothing of pace management, traffic, safety cars or team orders.
-- Calibrating the spread (fitted on one season, checked on another) is the next step.
+- **Compare strategies with `delta`, not the times.** The drift is shared by both
+  strategies in each run, so it widens each time's range but cancels in their difference.
+- **The calibration is an average.** It holds over a season, not at every race. At Monaco,
+  drivers managed their pace under the two-stop rule and every prediction missed. Some
+  races are too fast or too slow for the model.
+- **The drift grows with the number of laps simulated.** It was calibrated on windows of
+  17 to 31 laps. Over a full race, the ranges are wider, and that has not been checked.
+- **Still not modelled:** safety cars, traffic and team orders.
 
 ## Caching and offline use
 

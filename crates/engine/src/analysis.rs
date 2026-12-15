@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use crate::model::{
     Backtest, BacktestDriver, BacktestSummary, Driver, DriverPace, DriverSectors, EventRef, Lap,
     RaceControlMessage, SectorTime, SessionKind, SimCompound, SimModel, SimSpread, SimStrategy,
-    Simulation, StintPace, TelemetrySample,
+    Simulation, StintPace, StrategyCandidate, StrategyOptimization, TelemetrySample,
 };
 use crate::replay::CarLaps;
 use crate::{Error, Result};
@@ -302,7 +302,7 @@ pub fn simulation(
     neutral: &[(u32, u32)],
     input: &SimInput,
 ) -> Result<Simulation> {
-    use f1_cli_sim::{Race, Strategy, quantile, simulate};
+    use f1_cli_sim::{Race, Strategy, simulate};
     let laps = race_laps(cars);
     let fit = fit_race(cars, neutral, laps)?;
     let mine = cars
@@ -378,13 +378,6 @@ pub fn simulation(
     let runs = simulate(&race, &strategies, input.runs as usize, input.seed).ok_or_else(|| {
         Error::NotAvailable("the model could not be sampled for this race".into())
     })?;
-    let spread = |v: &[f64]| -> Option<SimSpread<f64>> {
-        Some(SimSpread {
-            p10: quantile(v, 0.1)?,
-            p50: quantile(v, 0.5)?,
-            p90: quantile(v, 0.9)?,
-        })
-    };
     let deltas: Vec<f64> = runs[1].iter().zip(&runs[0]).map(|(p, a)| p - a).collect();
     let d = spread(&deltas).ok_or_else(|| Error::NotAvailable("no runs".into()))?;
     let out: Vec<SimStrategy> = strategies
@@ -392,16 +385,11 @@ pub fn simulation(
         .zip(&runs)
         .zip(["actual", "proposed"])
         .filter_map(|((s, r), name)| {
-            let t = spread(r)?;
             Some(SimStrategy {
                 name: name.into(),
                 pit_laps: s.pit_laps.clone(),
                 compounds: s.compounds.clone(),
-                time: SimSpread {
-                    p10: t.p10.round() as u64,
-                    p50: t.p50.round() as u64,
-                    p90: t.p90.round() as u64,
-                },
+                time: ms(spread(r)?),
             })
         })
         .collect();
@@ -428,10 +416,93 @@ pub fn simulation(
                 .into(),
         );
     }
+    notes.extend(model_notes(&fit, neutral, laps, &strategies[1].compounds));
+
+    Ok(Simulation {
+        event,
+        session,
+        driver,
+        laps,
+        model: sim_model(&fit, med, pit_sd, pit_stops_used),
+        strategies: out,
+        delta: ms_signed(d),
+        proposed_faster_share: deltas.iter().filter(|&&x| x < 0.0).count() as f64
+            / deltas.len() as f64,
+        actual_ms,
+        runs: input.runs,
+        seed: input.seed,
+        method: SIM_METHOD.iter().map(|s| s.to_string()).collect(),
+        notes,
+    })
+}
+
+fn spread(v: &[f64]) -> Option<SimSpread<f64>> {
+    use f1_cli_sim::quantile;
+    Some(SimSpread {
+        p10: quantile(v, 0.1)?,
+        p50: quantile(v, 0.5)?,
+        p90: quantile(v, 0.9)?,
+    })
+}
+
+fn ms(s: SimSpread<f64>) -> SimSpread<u64> {
+    SimSpread {
+        p10: s.p10.round() as u64,
+        p50: s.p50.round() as u64,
+        p90: s.p90.round() as u64,
+    }
+}
+
+fn ms_signed(s: SimSpread<f64>) -> SimSpread<i64> {
+    SimSpread {
+        p10: s.p10.round() as i64,
+        p50: s.p50.round() as i64,
+        p90: s.p90.round() as i64,
+    }
+}
+
+fn sim_model(fit: &f1_cli_sim::Fit, pit_loss: f64, pit_sd: f64, stops: u32) -> SimModel {
+    let fuel = fit.fuel();
+    SimModel {
+        laps_used: fit.laps as u32,
+        residual_sd_ms: fit.residual_sd_ms,
+        fuel_ms_per_lap: fuel.0,
+        fuel_stderr_ms: fuel.1,
+        pit_loss_ms: pit_loss,
+        pit_loss_sd_ms: pit_sd,
+        pit_stops_used: stops,
+        reference_compound: fit.compounds[0].clone(),
+        compounds: fit
+            .compounds
+            .iter()
+            .zip(&fit.compound_laps)
+            .filter_map(|(c, &n)| {
+                let (o, w) = (fit.offset(c)?, fit.wear(c)?);
+                Some(SimCompound {
+                    compound: c.clone(),
+                    laps: n as u32,
+                    offset_ms: o.0,
+                    offset_stderr_ms: o.1,
+                    wear_ms_per_lap: w.0,
+                    wear_stderr_ms: w.1,
+                })
+            })
+            .collect(),
+    }
+}
+
+/// Warnings shared by simulate and optimize: neutralised laps, thinly modelled compounds.
+fn model_notes(
+    fit: &f1_cli_sim::Fit,
+    neutral: &[(u32, u32)],
+    laps: u32,
+    compounds: &[String],
+) -> Vec<String> {
+    let mut notes = Vec::new();
     if neutral.iter().any(|&(a, _)| a <= laps) {
         notes.push("This race had safety car, virtual safety car or red flag laps; they are left out of the fit and not simulated, so actual_ms can be slower than every run.".into());
     }
-    for c in &strategies[1].compounds {
+    for c in compounds {
         if let Some(i) = fit.compounds.iter().position(|x| x == c)
             && fit.compound_laps[i] < 30
             && !notes.iter().any(|n: &String| n.contains(c.as_str()))
@@ -442,52 +513,134 @@ pub fn simulation(
             ));
         }
     }
+    notes
+}
 
-    let fuel = fit.fuel();
-    Ok(Simulation {
+pub const OPTIMIZE_METHOD: &[&str] = &[
+    "Uses the simulate model, fitted on this race (see simulate's method notes), so it finds what would have been fastest, not what a team could have known.",
+    "Screens every strategy of up to 2 stops by the model's expected time: each stint at least 5 laps, the first on the tyres the driver started on, later ones on any dry compound the model covers, and two different dry compounds in a race, as the rules require. The best pit laps for each tyre sequence are kept, and the 10 best sequences are simulated with the driver's actual strategy, all sharing each run's draws.",
+    "Ranked by the median of candidate minus actual. Candidates whose delta P10 to P90 ranges overlap are not meaningfully different.",
+    "Not modelled: safety cars, traffic and track position, rivals' reactions, and how many sets of each compound the driver had. The model favours whatever is fastest in clean air.",
+];
+
+/// Strategies screened, then simulated, for `f1 optimize strategy`.
+pub const OPTIMIZE_MAX_STOPS: usize = 2;
+const OPTIMIZE_MIN_STINT: u32 = 5;
+const OPTIMIZE_SIMULATED: usize = 10;
+
+/// `f1 optimize strategy` from every car's laps (see [`OPTIMIZE_METHOD`]).
+#[allow(clippy::too_many_arguments)]
+pub fn optimization(
+    event: EventRef,
+    session: SessionKind,
+    driver: Driver,
+    number: u32,
+    cars: &[CarLaps],
+    neutral: &[(u32, u32)],
+    runs: u32,
+    seed: u64,
+) -> Result<StrategyOptimization> {
+    use f1_cli_sim::{Race, expected, simulate, strategies};
+    let laps = race_laps(cars);
+    let fit = fit_race(cars, neutral, laps)?;
+    let mine = cars
+        .iter()
+        .find(|c| c.number == number)
+        .filter(|c| fit.has_driver(c.number))
+        .ok_or_else(|| Error::NotAvailable("this driver has no clean laps in this race".into()))?;
+    let actual = actual_strategy(mine)
+        .ok_or_else(|| Error::NotAvailable("this driver's tyre data is incomplete".into()))?;
+    let dry: Vec<String> = fit
+        .compounds
+        .iter()
+        .filter(|c| matches!(c.as_str(), "SOFT" | "MEDIUM" | "HARD"))
+        .cloned()
+        .collect();
+    let start = &actual.compounds[0];
+    if !dry.contains(start) {
+        return Err(Error::NotAvailable(format!(
+            "optimize searches dry strategies; this driver started on {start}"
+        )));
+    }
+    let (med, pit_sd, pit_stops_used) = pit_loss(cars, &fit, neutral, laps)?;
+    let race = Race {
+        fit: &fit,
+        driver: number,
+        total_laps: laps,
+        laps: (2..=laps).collect(),
+        pit_loss: (med, pit_sd),
+        drift: PACE_DRIFT_MS,
+    };
+
+    let min_distinct = if session == SessionKind::Race { 2 } else { 1 };
+    let all = strategies(
+        &dry,
+        start,
+        actual.first_age,
+        laps,
+        OPTIMIZE_MAX_STOPS,
+        OPTIMIZE_MIN_STINT,
+        min_distinct,
+    );
+    let mut scored: Vec<(f64, f1_cli_sim::Strategy)> = all
+        .into_iter()
+        .filter_map(|s| Some((expected(&race, &s)?, s)))
+        .collect();
+    let screened = scored.len() as u32;
+    scored.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // The best pit laps for each tyre sequence, so the candidates are different plans
+    // rather than one plan with the stop a lap earlier or later.
+    let mut set = vec![actual];
+    for (_, s) in scored {
+        if set.len() > OPTIMIZE_SIMULATED {
+            break;
+        }
+        if !set[1..].iter().any(|x| x.compounds == s.compounds) {
+            set.push(s);
+        }
+    }
+    if set.len() == 1 {
+        return Err(Error::NotAvailable(
+            "no strategy fits this race's dry compounds and stint lengths".into(),
+        ));
+    }
+
+    let out = simulate(&race, &set, runs as usize, seed).ok_or_else(|| {
+        Error::NotAvailable("the model could not be sampled for this race".into())
+    })?;
+    let none = || Error::NotAvailable("no runs".into());
+    let mut candidates = Vec::new();
+    for (s, r) in set.iter().zip(&out).skip(1) {
+        let d: Vec<f64> = r.iter().zip(&out[0]).map(|(c, a)| c - a).collect();
+        candidates.push(StrategyCandidate {
+            pit_laps: s.pit_laps.clone(),
+            compounds: s.compounds.clone(),
+            time: ms(spread(r).ok_or_else(none)?),
+            delta: ms_signed(spread(&d).ok_or_else(none)?),
+            faster_share: d.iter().filter(|&&x| x < 0.0).count() as f64 / d.len() as f64,
+        });
+    }
+    candidates.sort_by_key(|c| c.delta.p50);
+    let used: Vec<String> = set.iter().flat_map(|s| s.compounds.clone()).collect();
+
+    Ok(StrategyOptimization {
         event,
         session,
         driver,
         laps,
-        model: SimModel {
-            laps_used: fit.laps as u32,
-            residual_sd_ms: fit.residual_sd_ms,
-            fuel_ms_per_lap: fuel.0,
-            fuel_stderr_ms: fuel.1,
-            pit_loss_ms: med,
-            pit_loss_sd_ms: pit_sd,
-            pit_stops_used,
-            reference_compound: fit.compounds[0].clone(),
-            compounds: fit
-                .compounds
-                .iter()
-                .zip(&fit.compound_laps)
-                .filter_map(|(c, &n)| {
-                    let (o, w) = (fit.offset(c)?, fit.wear(c)?);
-                    Some(SimCompound {
-                        compound: c.clone(),
-                        laps: n as u32,
-                        offset_ms: o.0,
-                        offset_stderr_ms: o.1,
-                        wear_ms_per_lap: w.0,
-                        wear_stderr_ms: w.1,
-                    })
-                })
-                .collect(),
+        model: sim_model(&fit, med, pit_sd, pit_stops_used),
+        actual: SimStrategy {
+            name: "actual".into(),
+            pit_laps: set[0].pit_laps.clone(),
+            compounds: set[0].compounds.clone(),
+            time: ms(spread(&out[0]).ok_or_else(none)?),
         },
-        strategies: out,
-        delta: SimSpread {
-            p10: d.p10.round() as i64,
-            p50: d.p50.round() as i64,
-            p90: d.p90.round() as i64,
-        },
-        proposed_faster_share: deltas.iter().filter(|&&x| x < 0.0).count() as f64
-            / deltas.len() as f64,
-        actual_ms,
-        runs: input.runs,
-        seed: input.seed,
-        method: SIM_METHOD.iter().map(|s| s.to_string()).collect(),
-        notes,
+        candidates,
+        screened,
+        runs,
+        seed,
+        method: OPTIMIZE_METHOD.iter().map(|s| s.to_string()).collect(),
+        notes: model_notes(&fit, neutral, laps, &used),
     })
 }
 

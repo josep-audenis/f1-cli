@@ -33,7 +33,8 @@ output is for humans and can change.
   `qualifying` (`q`), `race` (default).
 
 **Analytics carry their method.** `f1 pace`, `f1 sectors`, `f1 telemetry`, `f1 gaps`,
-`f1 overtakes`, `f1 replay`, `f1 simulate` and `f1 backtest` return `method` notes.
+`f1 overtakes`, `f1 replay`, `f1 simulate`, `f1 optimize strategy` and `f1 backtest`
+return `method` notes.
 `pace` also gives sample sizes (`laps_clean`) and uncertainty (`stdev_ms`,
 `slope_stderr_ms`). Pass these on with the numbers. Slopes are not fuel-corrected.
 Telemetry distance is integrated from speed, so it is approximate. OpenF1 overtakes
@@ -138,6 +139,10 @@ f1 pace NOR -e monza -s 2025
    `f1 simulate monza -s 2025 --driver NOR --pit-laps 41`. Compare strategies with
    `delta` and `proposed_faster_share`, which are much sharper than either time. Each
    time's P10 to P90 is calibrated (see the README's Validation section).
+6. To find the best stop rather than test one:
+   `f1 optimize strategy monza -s 2025 --driver NOR`. Read `candidates[].delta` and
+   `faster_share`. Candidates whose delta ranges overlap are not meaningfully
+   different. It uses the whole race, so it shows hindsight, not what the team knew.
 
 ### Historical best at a circuit
 

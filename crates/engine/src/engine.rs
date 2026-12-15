@@ -965,6 +965,41 @@ impl Engine {
         Ok(cx.done(sim))
     }
 
+    /// Searches pit strategies for one driver through the race's fitted model (see
+    /// [`analysis::OPTIMIZE_METHOD`]).
+    pub fn optimize_strategy(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+        driver: &str,
+        runs: u32,
+        seed: u64,
+    ) -> Result<Sourced<StrategyOptimization>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        if !matches!(kind, SessionKind::Race | SessionKind::Sprint) {
+            return Err(Error::Usage(
+                "optimize supports race and sprint sessions only".into(),
+            ));
+        }
+        if runs == 0 {
+            return Err(Error::Usage("runs must be at least 1".into()));
+        }
+        let (number, d) = self.resolve_entrant(&e, driver, "driver", &mut cx)?;
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let cars = self.session_cars(&e, kind, key, &mut cx)?;
+        let neutral = analysis::neutralised_laps(&self.openf1.race_control(
+            key,
+            e.season,
+            &mut cx.sources,
+        )?);
+        let opt = analysis::optimization(e.to_ref(), kind, d, number, &cars, &neutral, runs, seed)?;
+        Ok(cx.done(opt))
+    }
+
     /// Fits the `simulate` model on the start of a race and checks it on the rest (see
     /// [`analysis::BACKTEST_METHOD`]).
     pub fn backtest(

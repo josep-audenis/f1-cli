@@ -347,6 +347,28 @@ pub enum Cmd {
         seed: u64,
     },
 
+    /// Check `simulate` on a past race: fit on its start, predict the rest (2023 onwards).
+    #[command(
+        after_help = "Fits the simulate model to the first part of the race only, predicts each finisher's\ntime over the rest from the strategy they actually ran, and compares. About 80% of\ndrivers within P10 to P90 means the spread is honest. See `method` in the JSON.\n\nExamples:\n  f1 backtest monza -s 2025\n  f1 backtest monza -s 2025 --fit-share 0.5"
+    )]
+    Backtest {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+        /// Share of the race distance to fit on; the rest is predicted.
+        #[arg(long, default_value_t = 0.6)]
+        fit_share: f64,
+        /// Monte Carlo runs per driver.
+        #[arg(long, default_value_t = 500)]
+        runs: u32,
+        /// Random seed; the same seed gives the same result.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+    },
+
     /// Best sectors, ideal lap and speed trap per driver (2023 onwards).
     #[command(
         after_help = "The ideal lap sums the three best sectors, possibly from different laps. Two\ndrivers add a delta row (first minus second).\n\nExamples:\n  f1 sectors NOR PIA\n  f1 sectors LEC HAM -e monza -s 2025 --session q"

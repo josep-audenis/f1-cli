@@ -552,6 +552,50 @@ pub struct SimStrategy {
     pub time: SimSpread<u64>,
 }
 
+/// `f1 backtest`: the model fitted on the start of a race, checked on the rest.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Backtest {
+    pub event: EventRef,
+    pub session: SessionKind,
+    /// Race distance in laps.
+    pub laps: u32,
+    /// The model is fitted on laps 1 to this.
+    pub fit_laps: u32,
+    /// Green-flag laps after `fit_laps`, predicted and compared.
+    pub laps_predicted: u32,
+    pub summary: BacktestSummary,
+    pub drivers: Vec<BacktestDriver>,
+    /// Drivers left out, with the reason.
+    pub skipped: Vec<String>,
+    pub runs: u32,
+    pub seed: u64,
+    pub method: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct BacktestSummary {
+    pub drivers: u32,
+    /// Share of drivers whose real time fell within P10 to P90 (about 0.8 if calibrated).
+    pub within_p10_p90_share: f64,
+    pub median_abs_error_ms: u64,
+    /// Mean of real minus predicted P50: positive means the model is too optimistic.
+    pub mean_error_ms: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct BacktestDriver {
+    pub driver: Option<Driver>,
+    pub car_number: u32,
+    /// Stops in the predicted laps.
+    pub stops_predicted: u32,
+    /// Real time over the predicted laps.
+    pub actual_ms: u64,
+    pub predicted: SimSpread<u64>,
+    /// Real minus predicted P50.
+    pub error_ms: i64,
+    pub within_p10_p90: bool,
+}
+
 /// 10th, 50th and 90th percentiles over the runs.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
 pub struct SimSpread<T> {

@@ -33,7 +33,7 @@ output is for humans and can change.
   `qualifying` (`q`), `race` (default).
 
 **Analytics carry their method.** `f1 pace`, `f1 sectors`, `f1 telemetry`, `f1 gaps`,
-`f1 overtakes`, `f1 replay` and `f1 simulate` return `method` notes.
+`f1 overtakes`, `f1 replay`, `f1 simulate` and `f1 backtest` return `method` notes.
 `pace` also gives sample sizes (`laps_clean`) and uncertainty (`stdev_ms`,
 `slope_stderr_ms`). Pass these on with the numbers. Slopes are not fuel-corrected.
 Telemetry distance is integrated from speed, so it is approximate. OpenF1 overtakes
@@ -133,7 +133,10 @@ f1 pace NOR -e monza -s 2025
    this, minus extra wear over a longer final stint (`slope_ms_per_lap` of the new
    stint × k × laps remaining).
 4. State it as an estimate. Traffic after rejoining, safety cars and the rival's
-   response are not modelled. There is no race simulator yet.
+   response are not modelled.
+5. Or run it through the fitted model:
+   `f1 simulate monza -s 2025 --driver NOR --pit-laps 41`. Its P50 is a fair estimate.
+   Its P10 to P90 range is too narrow (see `method` and the README's Validation section).
 
 ### Historical best at a circuit
 

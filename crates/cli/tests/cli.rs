@@ -109,6 +109,10 @@ fn every_data_command_emits_a_valid_envelope() {
         ("race-control", &["race-control", "monza", "-s", "2025"]),
         ("pace", &["pace", "NOR", "PIA", "-e", "monza", "-s", "2025"]),
         (
+            "backtest",
+            &["backtest", "monza", "-s", "2025", "--runs", "100"],
+        ),
+        (
             "simulate",
             &[
                 "simulate",

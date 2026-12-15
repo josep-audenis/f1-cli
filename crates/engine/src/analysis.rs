@@ -4,8 +4,9 @@
 use jiff::Timestamp;
 
 use crate::model::{
-    Driver, DriverPace, DriverSectors, EventRef, Lap, RaceControlMessage, SectorTime, SessionKind,
-    SimCompound, SimModel, SimSpread, SimStrategy, Simulation, StintPace, TelemetrySample,
+    Backtest, BacktestDriver, BacktestSummary, Driver, DriverPace, DriverSectors, EventRef, Lap,
+    RaceControlMessage, SectorTime, SessionKind, SimCompound, SimModel, SimSpread, SimStrategy,
+    Simulation, StintPace, TelemetrySample,
 };
 use crate::replay::CarLaps;
 use crate::{Error, Result};
@@ -279,7 +280,8 @@ pub const SIM_METHOD: &[&str] = &[
     "Pit loss is the median, over green-flag stops in this race, of in-lap plus out-lap time minus the model's two laps; its spread is the interquartile range / 1.349.",
     "Each run draws the model's coefficients from their fitted uncertainty, one noise value per lap and one pit loss per stop. Both strategies share the draws, so their difference is sharper than either time.",
     "Not modelled: safety cars, traffic and overtaking, track position, rivals' reactions, tyre sets already used before the race, and cliffs in tyre wear beyond the laps observed. Times exclude lap 1.",
-    "Fitted on the race it simulates, so it explains rather than predicts. It is not validated on other races yet.",
+    "Fitted on the race it simulates, so it explains rather than predicts.",
+    "The spread is too narrow. In backtests on 19 races of 2025 (`f1 backtest`), real times fell within P10 to P90 for 38% of drivers, not 80%, with a median error of 7 s over the last 40% of a race. Treat P10 to P90 as a lower bound on the uncertainty.",
 ];
 
 /// What to simulate, besides the race.
@@ -300,65 +302,18 @@ pub fn simulation(
     neutral: &[(u32, u32)],
     input: &SimInput,
 ) -> Result<Simulation> {
-    use f1_cli_sim::{Fit, Obs, Race, Strategy, quantile, simulate};
-    let neutralised = |lap: u32| neutral.iter().any(|&(a, b)| (a..=b).contains(&lap));
-    let obs: Vec<Obs> = cars
-        .iter()
-        .flat_map(|c| {
-            clean_laps(&c.laps, neutral).into_iter().filter_map(|l| {
-                Some(Obs {
-                    driver: c.number,
-                    lap: l.lap,
-                    compound: l.compound.clone()?,
-                    tyre_age: l.tyre_age?,
-                    time_ms: l.time_ms? as f64,
-                })
-            })
-        })
-        .collect();
-    let fit = Fit::new(&obs).ok_or_else(|| {
-        Error::NotAvailable("too few clean laps in this race to fit a lap-time model".into())
-    })?;
-    let laps = cars
-        .iter()
-        .filter_map(|c| c.laps.iter().map(|l| l.lap).max())
-        .max()
-        .unwrap_or(0);
+    use f1_cli_sim::{Race, Strategy, quantile, simulate};
+    let laps = race_laps(cars);
+    let fit = fit_race(cars, neutral, laps)?;
     let mine = cars
         .iter()
         .find(|c| c.number == number)
         .filter(|c| fit.has_driver(c.number))
         .ok_or_else(|| Error::NotAvailable("this driver has no clean laps in this race".into()))?;
 
-    // The driver's actual strategy: stops before each pit-out lap, compound per stint.
-    let stops: Vec<u32> = mine
-        .laps
-        .iter()
-        .filter(|l| l.pit_out_lap == Some(true) && l.lap > 1)
-        .map(|l| l.lap - 1)
-        .collect();
-    let compound_on = |lap: u32| {
-        mine.laps
-            .iter()
-            .find(|l| l.lap == lap)
-            .and_then(|l| l.compound.clone())
-    };
-    let actual_compounds: Option<Vec<String>> = std::iter::once(1)
-        .chain(stops.iter().map(|p| p + 1))
-        .map(compound_on)
-        .collect();
-    let first_age = mine
-        .laps
-        .iter()
-        .find(|l| l.lap == 1)
-        .and_then(|l| l.tyre_age)
-        .unwrap_or(0);
-    let actual = Strategy {
-        pit_laps: stops.clone(),
-        compounds: actual_compounds
-            .ok_or_else(|| Error::NotAvailable("this driver's tyre data is incomplete".into()))?,
-        first_age,
-    };
+    let actual = actual_strategy(mine)
+        .ok_or_else(|| Error::NotAvailable("this driver's tyre data is incomplete".into()))?;
+    let first_age = actual.first_age;
 
     // The proposed strategy, checked here so errors name the problem.
     let pit_laps = input.pit_laps.to_vec();
@@ -409,42 +364,13 @@ pub fn simulation(
         first_age,
     };
 
-    // Pit loss: in-lap + out-lap minus the model's laps, green-flag stops only.
-    let mut losses: Vec<f64> = cars
-        .iter()
-        .filter(|c| fit.has_driver(c.number))
-        .flat_map(|c| {
-            c.laps.iter().filter_map(|out| {
-                let inl = c.laps.iter().find(|l| l.lap + 1 == out.lap)?;
-                if out.pit_out_lap != Some(true)
-                    || neutralised(inl.lap)
-                    || neutralised(out.lap)
-                    || inl.lap < 2
-                {
-                    return None;
-                }
-                let model =
-                    |l: &Lap| fit.predict(c.number, l.compound.as_deref()?, l.tyre_age?, l.lap);
-                Some(inl.time_ms? as f64 + out.time_ms? as f64 - model(inl)? - model(out)?)
-            })
-        })
-        .collect();
-    losses.sort_by(f64::total_cmp);
-    let (Some(q1), Some(med), Some(q3)) = (
-        quantile(&losses, 0.25),
-        quantile(&losses, 0.5),
-        quantile(&losses, 0.75),
-    ) else {
-        return Err(Error::NotAvailable(
-            "no green-flag pit stops in this race to measure pit loss".into(),
-        ));
-    };
-    let pit_sd = (q3 - q1) / 1.349;
+    let (med, pit_sd, pit_stops_used) = pit_loss(cars, &fit, neutral, laps)?;
 
     let race = Race {
         fit: &fit,
         driver: number,
         total_laps: laps,
+        laps: (2..=laps).collect(),
         pit_loss: (med, pit_sd),
     };
     let strategies = [actual, proposed];
@@ -529,7 +455,7 @@ pub fn simulation(
             fuel_stderr_ms: fuel.1,
             pit_loss_ms: med,
             pit_loss_sd_ms: pit_sd,
-            pit_stops_used: losses.len() as u32,
+            pit_stops_used,
             reference_compound: fit.compounds[0].clone(),
             compounds: fit
                 .compounds
@@ -564,9 +490,339 @@ pub fn simulation(
     })
 }
 
+/// Prior on the fuel effect, ms per lap of race progress: about 0.03 s per kg of fuel
+/// times about 1.8 kg burned per lap. A modelling assumption, not measured data; it only
+/// matters when the laps cannot separate fuel from tyre wear (see `f1 backtest`).
+// shortcut: one prior for every circuit, calibrate per circuit once backtests cover more races.
+pub const FUEL_PRIOR_MS: (f64, f64) = (-60.0, 15.0);
+
+/// Race distance: the most laps any car ran.
+fn race_laps(cars: &[CarLaps]) -> u32 {
+    cars.iter()
+        .filter_map(|c| c.laps.iter().map(|l| l.lap).max())
+        .max()
+        .unwrap_or(0)
+}
+
+/// The lap-time model fitted to every driver's clean laps up to lap `upto`.
+fn fit_race(cars: &[CarLaps], neutral: &[(u32, u32)], upto: u32) -> Result<f1_cli_sim::Fit> {
+    let obs: Vec<f1_cli_sim::Obs> = cars
+        .iter()
+        .flat_map(|c| {
+            clean_laps(&c.laps, neutral)
+                .into_iter()
+                .filter(|l| l.lap <= upto)
+                .filter_map(|l| {
+                    Some(f1_cli_sim::Obs {
+                        driver: c.number,
+                        lap: l.lap,
+                        compound: l.compound.clone()?,
+                        tyre_age: l.tyre_age?,
+                        time_ms: l.time_ms? as f64,
+                    })
+                })
+        })
+        .collect();
+    // A compound with very few laps or ages cannot separate its offset from its wear,
+    // which would make the whole fit singular: leave it out.
+    let usable = |c: &str| {
+        let mut ages: Vec<u32> = obs
+            .iter()
+            .filter(|o| o.compound == c)
+            .map(|o| o.tyre_age)
+            .collect();
+        let n = ages.len();
+        ages.sort_unstable();
+        ages.dedup();
+        n >= 5 && ages.len() >= 3
+    };
+    let obs: Vec<f1_cli_sim::Obs> = obs
+        .iter()
+        .filter(|o| usable(&o.compound))
+        .cloned()
+        .collect();
+    // A compound's offset is only comparable to another's through drivers who ran both.
+    // Keep the compounds linked to the most-run one; the rest would make the fit singular.
+    let mut keep: Vec<String> = most_run(&obs).into_iter().collect();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for c in cars {
+            let ran: Vec<&String> = obs
+                .iter()
+                .filter(|o| o.driver == c.number)
+                .map(|o| &o.compound)
+                .collect();
+            if ran.iter().any(|x| keep.contains(x)) {
+                for x in ran {
+                    if !keep.contains(x) {
+                        keep.push(x.clone());
+                        grew = true;
+                    }
+                }
+            }
+        }
+    }
+    let obs: Vec<f1_cli_sim::Obs> = obs
+        .into_iter()
+        .filter(|o| keep.contains(&o.compound))
+        .collect();
+    f1_cli_sim::Fit::new(&obs, Some(FUEL_PRIOR_MS)).ok_or_else(|| {
+        Error::NotAvailable("too few clean laps in this race to fit a lap-time model".into())
+    })
+}
+
+/// The compound with the most laps.
+fn most_run(obs: &[f1_cli_sim::Obs]) -> Option<String> {
+    let mut names: Vec<&String> = obs.iter().map(|o| &o.compound).collect();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .max_by_key(|c| obs.iter().filter(|o| &&o.compound == c).count())
+        .cloned()
+}
+
+/// A car's actual strategy: a stop before each pit-out lap, the compound of each stint,
+/// and the age of its first set. `None` when tyre data is missing.
+fn actual_strategy(car: &CarLaps) -> Option<f1_cli_sim::Strategy> {
+    let stops: Vec<u32> = car
+        .laps
+        .iter()
+        .filter(|l| l.pit_out_lap == Some(true) && l.lap > 1)
+        .map(|l| l.lap - 1)
+        .collect();
+    let compound_on = |lap: u32| {
+        car.laps
+            .iter()
+            .find(|l| l.lap == lap)
+            .and_then(|l| l.compound.clone())
+    };
+    let compounds = std::iter::once(1)
+        .chain(stops.iter().map(|p| p + 1))
+        .map(compound_on)
+        .collect::<Option<Vec<String>>>()?;
+    let first_age = car
+        .laps
+        .iter()
+        .find(|l| l.lap == 1)
+        .and_then(|l| l.tyre_age)
+        .unwrap_or(0);
+    Some(f1_cli_sim::Strategy {
+        pit_laps: stops,
+        compounds,
+        first_age,
+    })
+}
+
+/// Pit loss over green-flag stops with the out-lap up to `upto`: in-lap + out-lap minus
+/// the model's two laps. Median, spread (IQR / 1.349) and stops used.
+fn pit_loss(
+    cars: &[CarLaps],
+    fit: &f1_cli_sim::Fit,
+    neutral: &[(u32, u32)],
+    upto: u32,
+) -> Result<(f64, f64, u32)> {
+    use f1_cli_sim::quantile;
+    let neutralised = |lap: u32| neutral.iter().any(|&(a, b)| (a..=b).contains(&lap));
+    let losses: Vec<f64> = cars
+        .iter()
+        .filter(|c| fit.has_driver(c.number))
+        .flat_map(|c| {
+            c.laps.iter().filter_map(|out| {
+                let inl = c.laps.iter().find(|l| l.lap + 1 == out.lap)?;
+                if out.pit_out_lap != Some(true)
+                    || out.lap > upto
+                    || neutralised(inl.lap)
+                    || neutralised(out.lap)
+                    || inl.lap < 2
+                {
+                    return None;
+                }
+                let model =
+                    |l: &Lap| fit.predict(c.number, l.compound.as_deref()?, l.tyre_age?, l.lap);
+                Some(inl.time_ms? as f64 + out.time_ms? as f64 - model(inl)? - model(out)?)
+            })
+        })
+        .collect();
+    match (
+        quantile(&losses, 0.25),
+        quantile(&losses, 0.5),
+        quantile(&losses, 0.75),
+    ) {
+        (Some(q1), Some(med), Some(q3)) => Ok((med, (q3 - q1) / 1.349, losses.len() as u32)),
+        _ => Err(Error::NotAvailable(
+            "no green-flag pit stops in this race to measure pit loss".into(),
+        )),
+    }
+}
+
+pub const BACKTEST_METHOD: &[&str] = &[
+    "The lap-time model of `simulate` is fitted only to laps up to fit_laps (and pit loss to stops before it). For each driver, the rest of the race is then simulated with the strategy they actually ran, and compared with their real time over the same laps.",
+    "Laps under safety car, virtual safety car or red flag are left out of both the prediction and the real time.",
+    "Drivers are skipped if they did not run every lap (lapped or retired), stopped on the last fitted lap, stopped under a neutralisation, or ran a compound the fitted laps do not cover (see skipped).",
+    "If the model is calibrated, about 80% of drivers land within P10 to P90. Errors in one race are correlated (one track, one day), so pool races before judging.",
+];
+
+/// `f1 backtest`: hold out the end of a race and check the model's predictions.
+pub fn backtest(
+    event: EventRef,
+    session: SessionKind,
+    cars: &[CarLaps],
+    neutral: &[(u32, u32)],
+    fit_share: f64,
+    runs: u32,
+    seed: u64,
+) -> Result<Backtest> {
+    use f1_cli_sim::{Race, quantile, simulate};
+    let neutralised = |lap: u32| neutral.iter().any(|&(a, b)| (a..=b).contains(&lap));
+    let laps = race_laps(cars);
+    let fit_laps = (laps as f64 * fit_share).round() as u32;
+    if fit_laps < 5 || fit_laps + 3 > laps {
+        return Err(Error::Usage(format!(
+            "--fit-share leaves {fit_laps} of {laps} laps to fit; it needs at least 5 and 3 to predict"
+        )));
+    }
+    let fit = fit_race(cars, neutral, fit_laps)?;
+    let (loss, loss_sd, _) = pit_loss(cars, &fit, neutral, fit_laps)?;
+    let window: Vec<u32> = (fit_laps + 1..=laps).filter(|&l| !neutralised(l)).collect();
+    let mut drivers = Vec::new();
+    let mut skipped = Vec::new();
+    for c in cars {
+        let name = c
+            .driver
+            .as_ref()
+            .and_then(|d| d.code.clone())
+            .unwrap_or_else(|| format!("#{}", c.number));
+        let finished = c.laps.len() as u32 == laps && c.laps.iter().all(|l| l.time_ms.is_some());
+        let s = actual_strategy(c);
+        let reason = match &s {
+            _ if !finished => Some("did not run every lap (lapped or retired)"),
+            None => Some("tyre data incomplete"),
+            _ if !fit.has_driver(c.number) => Some("no clean laps before the split"),
+            Some(s) if s.pit_laps.contains(&fit_laps) => Some("stopped on the last fitted lap"),
+            Some(s)
+                if s.pit_laps
+                    .iter()
+                    .any(|&p| p > fit_laps && (neutralised(p) || neutralised(p + 1))) =>
+            {
+                Some("stopped under a neutralisation")
+            }
+            Some(s) if s.compounds.iter().any(|x| fit.offset(x).is_none()) => {
+                Some("ran a compound the fitted laps do not cover")
+            }
+            _ => None,
+        };
+        if let Some(r) = reason {
+            skipped.push(format!("{name}: {r}"));
+            continue;
+        }
+        let Some(s) = s else { continue };
+        let race = Race {
+            fit: &fit,
+            driver: c.number,
+            total_laps: laps,
+            laps: window.clone(),
+            pit_loss: (loss, loss_sd),
+        };
+        let Some(r) = simulate(&race, std::slice::from_ref(&s), runs as usize, seed) else {
+            skipped.push(format!("{name}: the model could not be sampled"));
+            continue;
+        };
+        let (Some(p10), Some(p50), Some(p90)) = (
+            quantile(&r[0], 0.1),
+            quantile(&r[0], 0.5),
+            quantile(&r[0], 0.9),
+        ) else {
+            continue;
+        };
+        let actual: u64 = c
+            .laps
+            .iter()
+            .filter(|l| window.contains(&l.lap))
+            .filter_map(|l| l.time_ms)
+            .sum();
+        drivers.push(BacktestDriver {
+            driver: c.driver.clone(),
+            car_number: c.number,
+            stops_predicted: s.pit_laps.iter().filter(|&&p| p > fit_laps).count() as u32,
+            actual_ms: actual,
+            predicted: SimSpread {
+                p10: p10.round() as u64,
+                p50: p50.round() as u64,
+                p90: p90.round() as u64,
+            },
+            error_ms: actual as i64 - p50.round() as i64,
+            within_p10_p90: p10 <= actual as f64 && actual as f64 <= p90,
+        });
+    }
+    if drivers.is_empty() {
+        return Err(Error::NotAvailable(
+            "no driver in this race can be backtested".into(),
+        ));
+    }
+    let n = drivers.len() as f64;
+    let mut abs: Vec<u64> = drivers.iter().map(|d| d.error_ms.unsigned_abs()).collect();
+    abs.sort_unstable();
+    Ok(Backtest {
+        event,
+        session,
+        laps,
+        fit_laps,
+        laps_predicted: window.len() as u32,
+        summary: BacktestSummary {
+            drivers: drivers.len() as u32,
+            within_p10_p90_share: drivers.iter().filter(|d| d.within_p10_p90).count() as f64 / n,
+            median_abs_error_ms: median(&abs).unwrap_or_default(),
+            mean_error_ms: drivers.iter().map(|d| d.error_ms as f64).sum::<f64>() / n,
+        },
+        drivers,
+        skipped,
+        runs,
+        seed,
+        method: BACKTEST_METHOD.iter().map(|s| s.to_string()).collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_keeps_only_linked_compounds() {
+        // Fake race: car 1 runs A then B, car 2 runs A, car 3 runs only C. C's offset
+        // cannot be told from car 3's base pace, so C (and car 3) are left out.
+        let car = |n: u32, plan: &[(&str, u32)]| {
+            let mut laps = Vec::new();
+            let mut lap_no = 1;
+            for (stint, &(c, len)) in plan.iter().enumerate() {
+                for age in 0..len {
+                    let jitter = ((lap_no * 7 + n) % 5) as u64 * 10;
+                    laps.push(Lap {
+                        pit_out_lap: Some(stint > 0 && age == 0),
+                        stint: Some(stint as u32 + 1),
+                        compound: Some(c.into()),
+                        tyre_age: Some(age),
+                        ..Lap::basic(
+                            lap_no,
+                            None,
+                            Some(90_000 + 30 * age as u64 - 20 * lap_no as u64 + jitter),
+                        )
+                    });
+                    lap_no += 1;
+                }
+            }
+            CarLaps::new(n, None, laps)
+        };
+        let cars = [
+            car(1, &[("A", 15), ("B", 15)]),
+            car(2, &[("A", 30)]),
+            car(3, &[("C", 30)]),
+        ];
+        let fit = fit_race(&cars, &[], 30).unwrap();
+        assert_eq!(fit.compounds, ["A", "B"]);
+        assert!(fit.has_driver(1) && fit.has_driver(2) && !fit.has_driver(3));
+    }
 
     fn lap(n: u32, ms: u64, stint: u32, age: u32, pit_out: bool) -> Lap {
         Lap {

@@ -965,6 +965,42 @@ impl Engine {
         Ok(cx.done(sim))
     }
 
+    /// Fits the `simulate` model on the start of a race and checks it on the rest (see
+    /// [`analysis::BACKTEST_METHOD`]).
+    pub fn backtest(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+        fit_share: f64,
+        runs: u32,
+        seed: u64,
+    ) -> Result<Sourced<Backtest>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        if !matches!(kind, SessionKind::Race | SessionKind::Sprint) {
+            return Err(Error::Usage(
+                "backtest supports race and sprint sessions only".into(),
+            ));
+        }
+        if runs == 0 || !(0.0..1.0).contains(&fit_share) {
+            return Err(Error::Usage(
+                "runs must be at least 1 and --fit-share between 0 and 1".into(),
+            ));
+        }
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let cars = self.session_cars(&e, kind, key, &mut cx)?;
+        let neutral = analysis::neutralised_laps(&self.openf1.race_control(
+            key,
+            e.season,
+            &mut cx.sources,
+        )?);
+        let b = analysis::backtest(e.to_ref(), kind, &cars, &neutral, fit_share, runs, seed)?;
+        Ok(cx.done(b))
+    }
+
     /// Laps of each named driver in a session; errors if one is named twice or has no laps.
     fn drivers_laps(
         &self,

@@ -1,5 +1,10 @@
 # f1
 
+[![CI](https://github.com/josep-audenis/f1-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/josep-audenis/f1-cli/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MSRV](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
+[![Data: CC BY-NC-SA 4.0](https://img.shields.io/badge/data-CC%20BY--NC--SA%204.0-lightgrey.svg)](#data-sources-and-licence)
+
 An open-source, local-first Formula 1 toolkit for the terminal. It covers the schedule,
 results, qualifying, standings and driver, team and circuit history back to 1950. You get
 readable tables, or stable JSON/CSV for scripts and AI agents.
@@ -203,6 +208,10 @@ companies. F1, FORMULA ONE, FORMULA 1, FIA FORMULA ONE WORLD CHAMPIONSHIP, GRAND
 related marks are trademarks of Formula One Licensing B.V.
 
 ## Development
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[code of conduct](CODE_OF_CONDUCT.md). Report security issues as described in
+[SECURITY.md](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ```sh
 cargo test --workspace     # offline: fixtures + local mock servers, never the real APIs

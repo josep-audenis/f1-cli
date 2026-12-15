@@ -81,6 +81,93 @@ attribution (`meta.notice`) when you pass data on.
 f1 results monaco -s 2010 -f json | jq '.data.entries[0] | {driver: .driver.id, grid}'
 ```
 
+## Recipes
+
+Each recipe is a few commands plus arithmetic on fields they return. Add `-f json` to
+every command. Over MCP, call the tool of the same name with the same arguments.
+Recipes estimate; say so, and pass on the `method` notes and sample sizes.
+
+### Race pace: who was faster in the race?
+
+```sh
+f1 pace NOR PIA -e monza -s 2025
+```
+
+- Compare `data.drivers[].median_ms` (clean laps only). `data.median_delta_ms` is the
+  difference between the first two drivers.
+- Report `laps_clean` and `stdev_ms` with it. A delta smaller than about
+  `stdev_ms / sqrt(laps_clean)` is not a real difference.
+- Pace across different stints mixes tyre compounds. For like with like, compare
+  `stints[]` entries with the same `compound`.
+
+### Degradation: whose tyres lasted better?
+
+```sh
+f1 pace NOR PIA -e monza -s 2025
+```
+
+- Use `data.drivers[].stints[].slope_ms_per_lap` (time lost per lap of tyre age) and
+  `slope_stderr_ms`. Compare only stints on the same `compound`.
+- Slopes are not fuel-corrected. Fuel burn makes laps faster, so slopes are often
+  negative. Compare drivers with each other, not with zero.
+- Two slopes differ only if the gap is larger than about twice the combined stderr
+  (`sqrt(a² + b²)`). Short stints (`laps` under about 8) have wide stderr. Say so
+  rather than rank them.
+
+### Earlier pit stop: would stopping on lap N have helped?
+
+```sh
+f1 pitstops monza -s 2025
+f1 replay monza -s 2025 --lap 41
+f1 pace NOR -e monza -s 2025
+```
+
+1. Pit loss: the median of `data.entries[].duration_ms` from `pitstops`. This is
+   pit-lane time; one slow stop does not shift a median.
+2. Rejoin position after a stop at the end of lap N: in `replay --lap N`, take the
+   driver's `gap_to_leader_ms`, add the pit loss, and count the cars whose
+   `gap_to_leader_ms` is smaller. Lapped cars (`laps_down` set) have no
+   `gap_to_leader_ms` and stay behind in the order.
+3. Fresh-tyre gain per lap: the old stint's `median_ms` minus the new stint's
+   `median_ms` (from `pace` `stints[]`). Stopping k laps earlier gains roughly k times
+   this, minus extra wear over a longer final stint (`slope_ms_per_lap` of the new
+   stint × k × laps remaining).
+4. State it as an estimate. Traffic after rejoining, safety cars and the rival's
+   response are not modelled. There is no race simulator yet.
+
+### Historical best at a circuit
+
+```sh
+f1 circuit monaco
+```
+
+- `data.winners[]` is every race at the circuit, newest first, with `driver`, `team`,
+  `grid` and `pole_start` (who started from P1).
+- Most wins: count by `driver.id` (or `team.id`).
+- Pole conversion: the share of entries with `grid == 1`.
+- Lap records are not in the data. Do not invent them.
+
+### Time lost in traffic
+
+```sh
+f1 gaps PIA -e monza -s 2025
+f1 laps PIA monza -s 2025
+```
+
+1. Join the two by `lap`.
+2. Drop lap 1, laps with `pit_out_lap` true, and the last lap of each `stint` (the
+   in-lap).
+3. Within each stint, split the laps:
+   - dirty air: `interval_ms` under 1000;
+   - clean air: `interval_ms` of 2000 or more, or `position` 1.
+4. Time lost per lap ≈ dirty median `time_ms` minus clean median `time_ms` (same
+   stint). Total ≈ that × the number of dirty laps.
+5. Caveats to pass on:
+   - Gaps can be a few seconds old (see `method`).
+   - Laps under a safety car look slow for other reasons. Check
+     `f1 race-control monza -s 2025` and drop those laps.
+   - Fewer than about 3 laps on either side is not a result.
+
 ## Working on this repository
 
 **Layering:**

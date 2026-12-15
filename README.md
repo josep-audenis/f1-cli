@@ -53,7 +53,7 @@ Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v
 | `f1 weather [EVENT] [--session S]` | Air/track temperature, rain and wind through a session (2023 onwards) |
 | `f1 race-control [EVENT] [--session S]` | Flags, safety cars, penalties and other race control messages (2023 onwards) |
 | `f1 pace D1 [D2 ...] [-e EVENT] [--session S]` | Clean-lap pace and per-stint degradation slope, with sample sizes and method notes (2023 onwards) |
-| `f1 simulate [EVENT] --driver D --pit-laps 18,36 [--compounds m,h,h] [--seed N]` | Runs a different pit strategy through a lap-time model fitted to the race: P10 / P50 / P90 times against the actual strategy (2023 onwards). An explanation, not a prediction: no safety cars or traffic. See [Validation](#validation) |
+| `f1 simulate [EVENT] --driver D --pit-laps 18,36 [--compounds m,h,h] [--seed N]` | Runs a different pit strategy through a lap-time model fitted to the race: P10 / P50 / P90 times against the actual strategy (2023 onwards). An explanation, not a prediction: random safety cars are drawn (`--no-safety-cars` to turn them off), traffic is not modelled. See [Validation](#validation) |
 | `f1 optimize strategy [EVENT] --driver D [--runs N] [--seed N]` | Searches every strategy of up to 2 stops through the same model and simulates the best pit laps for each tyre sequence against the driver's actual strategy. Shows what would have been fastest in clean air, not what a team could have known |
 | `f1 backtest [EVENT] [--fit-share 0.6]` | Checks `simulate` on a past race: fits on its start, predicts each finisher's time over the rest, and reports how often the real time fell within P10 to P90 |
 | `f1 sectors D1 [D2 ...] [-e EVENT] [--session S]` | Best sectors, ideal lap (sum of best sectors) and speed trap; two drivers add a delta row (2023 onwards) |
@@ -220,7 +220,46 @@ What this means:
   races are too fast or too slow for the model.
 - **The drift grows with the number of laps simulated.** It was calibrated on windows of
   17 to 31 laps. Over a full race, the ranges are wider, and that has not been checked.
-- **Still not modelled:** safety cars, traffic and team orders.
+- **Still not modelled:** traffic and team orders.
+
+### Safety cars
+
+`f1 simulate` and `f1 optimize strategy` draw random safety cars (SC) and virtual safety
+cars (VSC) in each run. The backtests above run under green only, because their predicted
+laps leave neutralised laps out.
+
+The rates come from OpenF1 race control for 2023 and 2024 (45 races):
+
+| | Value |
+|---|---|
+| SC from lap 1 | 7 of 45 races (16%) |
+| SC per green lap after lap 1 | 0.0082 |
+| VSC per green lap after lap 1 | 0.0056 |
+| Length | SC 2 to 6 laps (median 4), VSC 1 to 3 (median 1.5) |
+
+Checked on 2025 (24 races), which the rates never saw:
+
+- Races with an SC: predicted 48%, observed 50%.
+- Races with an SC or VSC: predicted 62%, observed 71%.
+- Deployments: 23.4 expected, 30 observed. 2025 was busier than the two seasons before.
+
+**Per-circuit rates were tried and not kept.** Fitted on 2023 and 2024 and scored on 2025,
+they predicted no better than one rate for every circuit. Two or three races per circuit
+are too few to tell circuits apart. VSCs showed no difference between circuits beyond
+chance.
+
+**What an SC changes in a run.**
+
+- **Lap times:** every car runs at the field's pace, whatever its tyres. SC laps take
+  1.48 times a green lap and VSC laps 1.11 times. These were measured on 2024 and 2025
+  races.
+- **Pit stops:** a stop on a neutralised lap costs a share of the green-flag pit loss:
+  53% under an SC and 82% under a VSC. Measured against the field on the same laps, over
+  2024 and 2025 races: 107 SC stops and 25 VSC stops.
+- **Strategies do not react.** They keep their pit laps, so a strategy gains only when an
+  SC happens to fall on its stop.
+- **The race's own neutralisations are not replayed.** A past race with an SC is
+  simulated with random ones.
 
 ## Caching and offline use
 

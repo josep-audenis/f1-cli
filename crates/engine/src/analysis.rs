@@ -5,8 +5,8 @@ use jiff::Timestamp;
 
 use crate::model::{
     Backtest, BacktestDriver, BacktestSummary, Driver, DriverPace, DriverSectors, EventRef, Lap,
-    RaceControlMessage, SectorTime, SessionKind, SimCompound, SimModel, SimSpread, SimStrategy,
-    Simulation, StintPace, StrategyCandidate, StrategyOptimization, TelemetrySample,
+    RaceControlMessage, SectorTime, SessionKind, SimCompound, SimModel, SimSafetyCars, SimSpread,
+    SimStrategy, Simulation, StintPace, StrategyCandidate, StrategyOptimization, TelemetrySample,
 };
 use crate::replay::CarLaps;
 use crate::{Error, Result};
@@ -279,7 +279,8 @@ pub const SIM_METHOD: &[&str] = &[
     "One lap-time model is fitted to this race by least squares over every driver's clean laps (see pace): a base pace per driver, an offset and a wear rate per compound, and a fuel effect per lap of race progress. Stints starting at different points in the race separate fuel from wear.",
     "Pit loss is the median, over green-flag stops in this race, of in-lap plus out-lap time minus the model's two laps; its spread is the interquartile range / 1.349.",
     "Each run draws the model's coefficients from their fitted uncertainty, one noise value per lap and one pit loss per stop. Both strategies share the draws, so their difference is sharper than either time.",
-    "Not modelled: safety cars, traffic and overtaking, track position, rivals' reactions, tyre sets already used before the race, and cliffs in tyre wear beyond the laps observed. Times exclude lap 1.",
+    "Each run draws random safety cars and virtual safety cars (see `model.safety_cars`, and the README's Validation section): a neutralised lap is run at the field's pace whatever the tyres, and a stop under one costs less. Rates are fitted on 2023 and 2024 races and the same for every circuit; the race's own neutralisations are not replayed. Strategies keep their pit laps and do not react to a safety car. Off with --no-safety-cars.",
+    "Not modelled: traffic and overtaking, track position, rivals' reactions, tyre sets already used before the race, and cliffs in tyre wear beyond the laps observed. Times exclude lap 1.",
     "Fitted on the race it simulates, so it explains rather than predicts.",
     "Each run also draws a pace drift per lap (standard deviation 490 ms) for what the model cannot see: pace management, traffic, track changes. It is calibrated on 2024 races so that 80% of real times fall within P10 to P90. On 2025 races, held out, 84% did (`f1 backtest`; see the README's Validation section). The drift is the same for both strategies, so it widens their times but not their difference.",
 ];
@@ -290,6 +291,7 @@ pub struct SimInput<'a> {
     pub compounds: Option<&'a [String]>,
     pub runs: u32,
     pub seed: u64,
+    pub safety_cars: bool,
 }
 
 /// `f1 simulate` from every car's laps (see [`SIM_METHOD`]).
@@ -303,6 +305,7 @@ pub fn simulation(
     input: &SimInput,
 ) -> Result<Simulation> {
     use f1_cli_sim::{Race, Strategy, simulate};
+    let safety_cars = input.safety_cars;
     let laps = race_laps(cars);
     let fit = fit_race(cars, neutral, laps)?;
     let mine = cars
@@ -373,6 +376,7 @@ pub fn simulation(
         laps: (2..=laps).collect(),
         pit_loss: (med, pit_sd),
         drift: PACE_DRIFT_MS,
+        neutral: safety_cars.then(safety_car_model),
     };
     let strategies = [actual, proposed];
     let runs = simulate(&race, &strategies, input.runs as usize, input.seed).ok_or_else(|| {
@@ -423,7 +427,7 @@ pub fn simulation(
         session,
         driver,
         laps,
-        model: sim_model(&fit, med, pit_sd, pit_stops_used),
+        model: sim_model(&fit, med, pit_sd, pit_stops_used, laps, safety_cars),
         strategies: out,
         delta: ms_signed(d),
         proposed_faster_share: deltas.iter().filter(|&&x| x < 0.0).count() as f64
@@ -461,9 +465,53 @@ fn ms_signed(s: SimSpread<f64>) -> SimSpread<i64> {
     }
 }
 
-fn sim_model(fit: &f1_cli_sim::Fit, pit_loss: f64, pit_sd: f64, stops: u32) -> SimModel {
+/// Safety cars (SC) and virtual safety cars (VSC), from OpenF1 race control: 45 races of
+/// 2023 and 2024 (SC from lap 1 in 7; 0.00823 SC and 0.00561 VSC deployments per green
+/// lap after it). Checked on 2025, held out: 48% of races predicted to have an SC, 50%
+/// did. Pit loss and lap time against the field under each, from 2024 and 2025 laps.
+/// Per-circuit rates were tried and predicted 2025 no better (see the README).
+// shortcut: one set of rates for every circuit; revisit with more seasons per circuit.
+pub fn safety_car_model() -> f1_cli_sim::Neutral {
+    f1_cli_sim::Neutral {
+        sc_start: 0.156,
+        sc_per_lap: 0.00823,
+        vsc_per_lap: 0.00561,
+        sc_laps: vec![
+            2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6,
+        ],
+        vsc_laps: vec![1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3],
+        sc_pit_factor: 0.53,
+        vsc_pit_factor: 0.82,
+        sc_lap_factor: 1.48,
+        vsc_lap_factor: 1.11,
+    }
+}
+
+fn sim_model(
+    fit: &f1_cli_sim::Fit,
+    pit_loss: f64,
+    pit_sd: f64,
+    stops: u32,
+    laps: u32,
+    safety_cars: bool,
+) -> SimModel {
     let fuel = fit.fuel();
+    let sc = safety_cars.then(|| {
+        let n = safety_car_model();
+        let green = laps.saturating_sub(1) as f64;
+        SimSafetyCars {
+            sc_start_chance: n.sc_start,
+            sc_per_lap: n.sc_per_lap,
+            vsc_per_lap: n.vsc_per_lap,
+            sc_pit_loss_share: n.sc_pit_factor,
+            vsc_pit_loss_share: n.vsc_pit_factor,
+            race_sc_chance: 1.0 - (1.0 - n.sc_start) * (-n.sc_per_lap * green).exp(),
+            race_sc_or_vsc_chance: 1.0
+                - (1.0 - n.sc_start) * (-(n.sc_per_lap + n.vsc_per_lap) * green).exp(),
+        }
+    });
     SimModel {
+        safety_cars: sc,
         laps_used: fit.laps as u32,
         residual_sd_ms: fit.residual_sd_ms,
         fuel_ms_per_lap: fuel.0,
@@ -520,7 +568,8 @@ pub const OPTIMIZE_METHOD: &[&str] = &[
     "Uses the simulate model, fitted on this race (see simulate's method notes), so it finds what would have been fastest, not what a team could have known.",
     "Screens every strategy of up to 2 stops by the model's expected time: each stint at least 5 laps, the first on the tyres the driver started on, later ones on any dry compound the model covers, and two different dry compounds in a race, as the rules require. The best pit laps for each tyre sequence are kept, and the 10 best sequences are simulated with the driver's actual strategy, all sharing each run's draws.",
     "Ranked by the median of candidate minus actual. Candidates whose delta P10 to P90 ranges overlap are not meaningfully different.",
-    "Not modelled: safety cars, traffic and track position, rivals' reactions, and how many sets of each compound the driver had. The model favours whatever is fastest in clean air.",
+    "Screening ignores safety cars; the simulated shortlist includes them (unless --no-safety-cars), so a strategy that gains from a likely safety car can rank above one that is faster under green. Strategies do not react to a safety car.",
+    "Not modelled: traffic and track position, rivals' reactions, and how many sets of each compound the driver had. The model favours whatever is fastest in clean air.",
 ];
 
 /// Strategies screened, then simulated, for `f1 optimize strategy`.
@@ -539,6 +588,7 @@ pub fn optimization(
     neutral: &[(u32, u32)],
     runs: u32,
     seed: u64,
+    safety_cars: bool,
 ) -> Result<StrategyOptimization> {
     use f1_cli_sim::{Race, expected, simulate, strategies};
     let laps = race_laps(cars);
@@ -570,6 +620,7 @@ pub fn optimization(
         laps: (2..=laps).collect(),
         pit_loss: (med, pit_sd),
         drift: PACE_DRIFT_MS,
+        neutral: safety_cars.then(safety_car_model),
     };
 
     let min_distinct = if session == SessionKind::Race { 2 } else { 1 };
@@ -628,7 +679,7 @@ pub fn optimization(
         session,
         driver,
         laps,
-        model: sim_model(&fit, med, pit_sd, pit_stops_used),
+        model: sim_model(&fit, med, pit_sd, pit_stops_used, laps, safety_cars),
         actual: SimStrategy {
             name: "actual".into(),
             pit_laps: set[0].pit_laps.clone(),
@@ -886,6 +937,7 @@ pub fn backtest(
             laps: window.clone(),
             pit_loss: (loss, loss_sd),
             drift: PACE_DRIFT_MS,
+            neutral: None,
         };
         let Some(r) = simulate(&race, std::slice::from_ref(&s), runs as usize, seed) else {
             skipped.push(format!("{name}: the model could not be sampled"));

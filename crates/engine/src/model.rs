@@ -525,6 +525,25 @@ pub struct SimModel {
     /// Compound offsets are against this compound.
     pub reference_compound: String,
     pub compounds: Vec<SimCompound>,
+    /// Random safety cars in the runs; `null` with --no-safety-cars.
+    pub safety_cars: Option<SimSafetyCars>,
+}
+
+/// Safety car (SC) and virtual safety car (VSC) rates, the same for every circuit.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SimSafetyCars {
+    /// Chance of an SC from lap 1.
+    pub sc_start_chance: f64,
+    /// Chance per green lap, from lap 2, that an SC / VSC starts.
+    pub sc_per_lap: f64,
+    pub vsc_per_lap: f64,
+    /// Pit loss under an SC / VSC, as a share of the green-flag loss.
+    pub sc_pit_loss_share: f64,
+    pub vsc_pit_loss_share: f64,
+    /// Chance of at least one SC in a race of this length.
+    pub race_sc_chance: f64,
+    /// Chance of at least one SC or VSC in a race of this length.
+    pub race_sc_or_vsc_chance: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]

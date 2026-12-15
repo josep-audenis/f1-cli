@@ -1145,6 +1145,7 @@ pub fn simulate(
     compounds: Option<&[String]>,
     runs: u32,
     seed: u64,
+    safety_cars: bool,
 ) -> Result<Report> {
     let data = e.simulate(
         season,
@@ -1155,6 +1156,7 @@ pub fn simulate(
         compounds,
         runs,
         seed,
+        safety_cars,
     )?;
     let (mut r, s) = Report::new("simulate", data, e.now())?;
     let signed = |ms: i64| {
@@ -1245,6 +1247,7 @@ pub fn simulate(
                 "Lap scatter",
                 format!("{:.0} ms ({} laps fitted)", m.residual_sd_ms, m.laps_used),
             ),
+            ("Safety cars", safety_car_text(m)),
         ],
     ));
     let compound_rows = m
@@ -1284,6 +1287,20 @@ pub fn simulate(
     Ok(r)
 }
 
+fn safety_car_text(m: &SimModel) -> String {
+    match &m.safety_cars {
+        Some(s) => format!(
+            "{:.0}% chance of one, {:.0}% with VSCs; a stop under one costs {:.0}% (VSC {:.0}%)",
+            s.race_sc_chance * 100.0,
+            s.race_sc_or_vsc_chance * 100.0,
+            s.sc_pit_loss_share * 100.0,
+            s.vsc_pit_loss_share * 100.0
+        ),
+        None => "off".into(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn optimize_strategy(
     e: &Engine,
     event: &Option<String>,
@@ -1292,8 +1309,17 @@ pub fn optimize_strategy(
     driver: &str,
     runs: u32,
     seed: u64,
+    safety_cars: bool,
 ) -> Result<Report> {
-    let data = e.optimize_strategy(season, &event_sel(event), session, driver, runs, seed)?;
+    let data = e.optimize_strategy(
+        season,
+        &event_sel(event),
+        session,
+        driver,
+        runs,
+        seed,
+        safety_cars,
+    )?;
     let (mut r, s) = Report::new("optimize.strategy", data, e.now())?;
     let signed = |ms: i64| {
         format!(
@@ -1367,6 +1393,7 @@ pub fn optimize_strategy(
                     m.pit_stops_used
                 ),
             ),
+            ("Safety cars", safety_car_text(m)),
             (
                 "Wear",
                 m.compounds

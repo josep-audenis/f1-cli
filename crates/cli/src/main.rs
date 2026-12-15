@@ -272,6 +272,26 @@ fn report(cmd: &Cmd, g: &Global) -> Result<Report> {
                         e.replay(season.sel(), &commands::event_sel(event), session.sel())?;
                     commands::replay_frame(&e, data, *lap)?
                 }
+                Cmd::Simulate {
+                    event,
+                    season,
+                    session,
+                    driver,
+                    pit_laps,
+                    compounds,
+                    runs,
+                    seed,
+                } => commands::simulate(
+                    &e,
+                    event,
+                    season.sel(),
+                    session.sel(),
+                    driver,
+                    pit_laps,
+                    compounds.as_deref(),
+                    *runs,
+                    *seed,
+                )?,
                 Cmd::Pitstops { event, season } => commands::pitstops(&e, event, season.sel())?,
                 Cmd::Circuit { circuit } => commands::circuit(&e, circuit)?,
                 Cmd::Cache { action } => cache(&e, action, g)?,

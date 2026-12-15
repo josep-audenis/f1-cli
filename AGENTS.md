@@ -33,7 +33,7 @@ output is for humans and can change.
   `qualifying` (`q`), `race` (default).
 
 **Analytics carry their method.** `f1 pace`, `f1 sectors`, `f1 telemetry`, `f1 gaps`,
-`f1 overtakes` and `f1 replay` return `method` notes.
+`f1 overtakes`, `f1 replay` and `f1 simulate` return `method` notes.
 `pace` also gives sample sizes (`laps_clean`) and uncertainty (`stdev_ms`,
 `slope_stderr_ms`). Pass these on with the numbers. Slopes are not fuel-corrected.
 Telemetry distance is integrated from speed, so it is approximate. OpenF1 overtakes

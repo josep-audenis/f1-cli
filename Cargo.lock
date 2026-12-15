@@ -725,6 +725,7 @@ name = "f1-cli-engine"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "f1-cli-sim",
  "jiff",
  "schemars",
  "serde",
@@ -733,6 +734,10 @@ dependencies = [
  "tracing",
  "ureq",
 ]
+
+[[package]]
+name = "f1-cli-sim"
+version = "0.1.0"
 
 [[package]]
 name = "fancy-regex"

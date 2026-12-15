@@ -318,6 +318,35 @@ pub enum Cmd {
         session: SessionArg,
     },
 
+    /// Simulate a different pit strategy for a driver in a past race (2023 onwards).
+    #[command(
+        after_help = "Fits a lap-time model (driver pace, compound offset and wear, fuel) to the race's clean\nlaps, then runs the driver's actual strategy and the proposed one through it. Prints\nP10 / P50 / P90 times and how often the proposed strategy is faster. An explanation of\nwhat happened, not a prediction: no safety cars or traffic. See `method` in the JSON.\n\nExamples:\n  f1 simulate monza -s 2025 --driver NOR --pit-laps 40\n  f1 simulate monza -s 2025 --driver PIA --pit-laps 20,40 --compounds medium,hard,soft"
+    )]
+    Simulate {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+        /// Driver selector.
+        #[arg(short, long)]
+        driver: String,
+        /// Stop at the end of these laps, e.g. 18,36 (none: no stop).
+        #[arg(long, value_delimiter = ',', value_name = "LAPS")]
+        pit_laps: Vec<u32>,
+        /// Compound per stint, e.g. medium,hard or m,h [default: the driver's own, when
+        /// the stop count matches].
+        #[arg(long, value_delimiter = ',', value_name = "COMPOUNDS")]
+        compounds: Option<Vec<String>>,
+        /// Monte Carlo runs.
+        #[arg(long, default_value_t = 2000)]
+        runs: u32,
+        /// Random seed; the same seed gives the same result.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+    },
+
     /// Best sectors, ideal lap and speed trap per driver (2023 onwards).
     #[command(
         after_help = "The ideal lap sums the three best sectors, possibly from different laps. Two\ndrivers add a delta row (first minus second).\n\nExamples:\n  f1 sectors NOR PIA\n  f1 sectors LEC HAM -e monza -s 2025 --session q"

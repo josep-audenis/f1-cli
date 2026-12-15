@@ -773,3 +773,56 @@ fn replay_frames_follow_the_race() {
         Err(Error::Usage(_))
     ));
 }
+
+#[test]
+fn simulate_explains_the_actual_race() {
+    let e = offline();
+    let monza: EventSel = "monza".parse().unwrap();
+    let run = |pit: &[u32], c: Option<&[String]>, seed| {
+        e.simulate(
+            SeasonSel::Year(2025),
+            &monza,
+            None,
+            "NOR",
+            pit,
+            c,
+            500,
+            seed,
+        )
+    };
+    let s = run(&[40], None, 1).unwrap().data;
+    assert_eq!(s.laps, 53);
+    assert_eq!(s.strategies[0].pit_laps, [46]);
+    assert_eq!(s.strategies[0].compounds, ["MEDIUM", "SOFT"]);
+    assert_eq!(s.strategies[1].compounds, ["MEDIUM", "SOFT"]);
+    // Fuel and wear separate: fuel burn makes laps faster, tyre age slower.
+    assert!(s.model.fuel_ms_per_lap < -30.0 && s.model.fuel_ms_per_lap > -100.0);
+    let hard = s
+        .model
+        .compounds
+        .iter()
+        .find(|c| c.compound == "HARD")
+        .unwrap();
+    assert!(hard.wear_ms_per_lap > 0.0 && hard.wear_stderr_ms < 10.0);
+    assert!(s.model.pit_loss_ms > 15_000.0 && s.model.pit_loss_ms < 35_000.0);
+    // In-sample check: the real time falls inside the simulated spread of the real
+    // strategy (Monza 2025 had no safety car).
+    let (actual, t) = (s.actual_ms.unwrap(), s.strategies[0].time);
+    assert!(t.p10 <= actual && actual <= t.p90, "{actual} not in {t:?}");
+    // Seeded.
+    assert_eq!(run(&[40], None, 1).unwrap().data, s);
+    assert_ne!(run(&[40], None, 2).unwrap().data.delta, s.delta);
+    // Letters for compounds; a two-stop costs an extra stop.
+    let c: Vec<String> = ["m", "h", "h"].map(String::from).to_vec();
+    let two = run(&[20, 35], Some(&c), 1).unwrap().data;
+    assert_eq!(two.strategies[1].compounds, ["MEDIUM", "HARD", "HARD"]);
+    assert!(two.delta.p50 > 5_000);
+    // Errors.
+    assert!(matches!(run(&[20, 30], None, 1), Err(Error::Usage(_))));
+    assert!(matches!(run(&[60], None, 1), Err(Error::Usage(_))));
+    let wet: Vec<String> = ["medium", "wet"].map(String::from).to_vec();
+    assert!(matches!(
+        run(&[20], Some(&wet), 1),
+        Err(Error::NotAvailable(_))
+    ));
+}

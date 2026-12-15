@@ -53,6 +53,7 @@ Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v
 | `f1 weather [EVENT] [--session S]` | Air/track temperature, rain and wind through a session (2023 onwards) |
 | `f1 race-control [EVENT] [--session S]` | Flags, safety cars, penalties and other race control messages (2023 onwards) |
 | `f1 pace D1 [D2 ...] [-e EVENT] [--session S]` | Clean-lap pace and per-stint degradation slope, with sample sizes and method notes (2023 onwards) |
+| `f1 simulate [EVENT] --driver D --pit-laps 18,36 [--compounds m,h,h] [--seed N]` | Runs a different pit strategy through a lap-time model fitted to the race: P10 / P50 / P90 times against the actual strategy (2023 onwards). An explanation, not a prediction: no safety cars or traffic |
 | `f1 sectors D1 [D2 ...] [-e EVENT] [--session S]` | Best sectors, ideal lap (sum of best sectors) and speed trap; two drivers add a delta row (2023 onwards) |
 | `f1 gaps D1 [D2 ...] [-e EVENT] [--session S]` | Gap to the leader and to the car ahead at the end of every lap, with race position (races and sprints, 2023 onwards) |
 | `f1 dashboard` | One screen: the next weekend's sessions in local time with a countdown, the last race's top 10, and both championships. Interactive; needs a terminal |
@@ -218,11 +219,13 @@ cargo test --workspace     # offline: fixtures + local mock servers, never the r
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-The workspace has two crates:
+The workspace has three crates:
 
 - `crates/engine` (`f1-cli-engine`): data, providers, cache and selector resolution. No
   terminal code.
 - `crates/cli` (`f1-cli`, binary `f1`): argument parsing and output.
+- `crates/sim` (`f1-cli-sim`): lap-time model and Monte Carlo for `f1 simulate`. No I/O
+  and no dependencies.
 
 Fixtures are recorded by running the CLI against the real API with the fixture directory
 as its cache. Tests pin the clock, so their results do not depend on the date:

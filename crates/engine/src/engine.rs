@@ -714,30 +714,7 @@ impl Engine {
             ));
         }
         let key = self.openf1_session(&e, kind, &mut cx)?;
-        let rows = self.openf1.session_laps(key, e.season, &mut cx.sources)?;
-        if rows.is_empty() {
-            return Err(self.not_yet(&e, "lap data", kind));
-        }
-        let stints = self.openf1.stints(key, e.season, &mut cx.sources)?;
-        let list = self.entry_list(&e, &mut cx)?;
-        let mut cars: Vec<CarLaps> = Vec::new();
-        for (n, r) in rows {
-            let own: Vec<&StintRow> = stints.iter().filter(|s| s.driver_number == n).collect();
-            let lap = merge_lap(r, &own, None);
-            match cars.last_mut() {
-                Some(c) if c.number == n => c.laps.push(lap),
-                _ => cars.push(CarLaps::new(
-                    n,
-                    list.iter().find(|x| x.0 == n).map(|x| x.1.clone()),
-                    vec![lap],
-                )),
-            }
-        }
-        // Recompute lap ends now that each car has all its laps.
-        let cars: Vec<CarLaps> = cars
-            .into_iter()
-            .map(|c| CarLaps::new(c.number, c.driver, c.laps))
-            .collect();
+        let cars = self.session_cars(&e, kind, key, &mut cx)?;
         let positions = self
             .openf1
             .positions(key, e.season, &mut cx.sources)?
@@ -908,6 +885,84 @@ impl Engine {
             median_delta_ms,
             method: analysis::METHOD.iter().map(|s| s.to_string()).collect(),
         }))
+    }
+
+    /// Every car's laps in a session, with tyres, in car-number order.
+    fn session_cars(
+        &self,
+        e: &Event,
+        kind: SessionKind,
+        key: u32,
+        cx: &mut Cx,
+    ) -> Result<Vec<CarLaps>> {
+        let rows = self.openf1.session_laps(key, e.season, &mut cx.sources)?;
+        if rows.is_empty() {
+            return Err(self.not_yet(e, "lap data", kind));
+        }
+        let stints = self.openf1.stints(key, e.season, &mut cx.sources)?;
+        let list = self.entry_list(e, cx)?;
+        let mut cars: Vec<CarLaps> = Vec::new();
+        for (n, r) in rows {
+            let own: Vec<&StintRow> = stints.iter().filter(|s| s.driver_number == n).collect();
+            let lap = merge_lap(r, &own, None);
+            match cars.last_mut() {
+                Some(c) if c.number == n => c.laps.push(lap),
+                _ => cars.push(CarLaps::new(
+                    n,
+                    list.iter().find(|x| x.0 == n).map(|x| x.1.clone()),
+                    vec![lap],
+                )),
+            }
+        }
+        // Recompute lap ends now that each car has all its laps.
+        Ok(cars
+            .into_iter()
+            .map(|c| CarLaps::new(c.number, c.driver, c.laps))
+            .collect())
+    }
+
+    /// Fits a lap-time model to a race and runs the driver's actual strategy and a
+    /// proposed one through it (see `sim` and [`analysis::SIM_METHOD`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn simulate(
+        &self,
+        season: SeasonSel,
+        event: &EventSel,
+        session: Option<SessionKind>,
+        driver: &str,
+        pit_laps: &[u32],
+        compounds: Option<&[String]>,
+        runs: u32,
+        seed: u64,
+    ) -> Result<Sourced<Simulation>> {
+        let season = self.norm(season);
+        let mut cx = Cx::default();
+        let e = self.resolve_event(season, event, &mut cx)?;
+        let kind = Self::note_session(&mut cx, session);
+        if !matches!(kind, SessionKind::Race | SessionKind::Sprint) {
+            return Err(Error::Usage(
+                "simulate supports race and sprint sessions only".into(),
+            ));
+        }
+        if runs == 0 {
+            return Err(Error::Usage("runs must be at least 1".into()));
+        }
+        let (number, d) = self.resolve_entrant(&e, driver, "driver", &mut cx)?;
+        let key = self.openf1_session(&e, kind, &mut cx)?;
+        let cars = self.session_cars(&e, kind, key, &mut cx)?;
+        let neutral = analysis::neutralised_laps(&self.openf1.race_control(
+            key,
+            e.season,
+            &mut cx.sources,
+        )?);
+        let input = analysis::SimInput {
+            pit_laps,
+            compounds,
+            runs,
+            seed,
+        };
+        let sim = analysis::simulation(e.to_ref(), kind, d, number, &cars, &neutral, &input)?;
+        Ok(cx.done(sim))
     }
 
     /// Laps of each named driver in a session; errors if one is named twice or has no laps.

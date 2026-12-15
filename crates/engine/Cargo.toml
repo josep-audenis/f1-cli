@@ -17,6 +17,7 @@ schemars.workspace = true
 jiff.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+f1-cli-sim.workspace = true
 ureq = "3"
 directories = "6"
 

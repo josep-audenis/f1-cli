@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/engine", "crates/cli"]
+members = ["crates/engine", "crates/cli", "crates/sim"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ categories = ["command-line-utilities"]
 
 [workspace.dependencies]
 f1-cli-engine = { path = "crates/engine", version = "0.1.0" }
+f1-cli-sim = { path = "crates/sim", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 schemars = "1"

@@ -134,6 +134,12 @@ pub const KINDS: &[Kind] = &[
         schema: || schema_for!(Envelope<RaceControl>),
     },
     Kind {
+        name: "simulate",
+        command: "f1 simulate",
+        description: "A pit strategy run through a lap-time model fitted to the race",
+        schema: || schema_for!(Envelope<Simulation>),
+    },
+    Kind {
         name: "pace",
         command: "f1 pace",
         description: "Clean-lap pace and stint degradation, with method notes",

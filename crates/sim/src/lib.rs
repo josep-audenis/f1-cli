@@ -206,6 +206,10 @@ pub struct Race<'a> {
     pub laps: Vec<u32>,
     /// Time lost to one stop against staying out: mean and standard deviation.
     pub pit_loss: Est,
+    /// Pace drift per lap the model cannot see (pace management, traffic, track
+    /// changes): mean and standard deviation. Drawn once per run and added to every timed
+    /// lap, so it widens each strategy's spread but cancels in their difference.
+    pub drift: Est,
 }
 
 /// Time over `race.laps`, plus pit losses, for each strategy in each run:
@@ -252,6 +256,7 @@ pub fn simulate(
         let stops: Vec<f64> = (0..max_stops)
             .map(|_| race.pit_loss.0 + rng.normal() * race.pit_loss.1)
             .collect();
+        let drift = (race.drift.0 + rng.normal() * race.drift.1) * race.laps.len() as f64;
         for (s, total) in strategies.iter().zip(out.iter_mut()) {
             let mut t: f64 = s
                 .pit_laps
@@ -259,7 +264,8 @@ pub fn simulate(
                 .zip(&stops)
                 .filter(|(p, _)| race.laps.contains(&(**p + 1)))
                 .map(|(_, l)| l)
-                .sum();
+                .sum::<f64>()
+                + drift;
             for (&lap, n) in race.laps.iter().zip(&noise) {
                 let (c, age) = s.tyre(lap);
                 let x = fit.row(race.driver, c, age, lap)?;
@@ -419,6 +425,7 @@ mod tests {
             total_laps: 50,
             laps: (2..=50).collect(),
             pit_loss: (20_000.0, 1_000.0),
+            drift: (0.0, 0.0),
         };
         let s = |p: Vec<u32>, c: &[&str]| Strategy {
             pit_laps: p,
@@ -450,6 +457,35 @@ mod tests {
         assert!(simulate(&race, &[s(vec![20], &["A", "C"])], 1, 1).is_none());
         assert!(simulate(&race, &[s(vec![30, 20], &["A", "B", "A"])], 1, 1).is_none());
         assert!(simulate(&race, &[s(vec![50], &["A", "B"])], 1, 1).is_none());
+    }
+
+    #[test]
+    fn drift_widens_each_strategy_but_cancels_in_the_difference() {
+        let f = Fit::new(&obs(), None).unwrap();
+        let s = |p: Vec<u32>, c: &[&str]| Strategy {
+            pit_laps: p,
+            compounds: c.iter().map(|x| x.to_string()).collect(),
+            first_age: 0,
+        };
+        let strategies = [s(vec![20], &["A", "B"]), s(vec![30], &["A", "B"])];
+        let run = |drift| {
+            let race = Race {
+                fit: &f,
+                driver: 1,
+                total_laps: 50,
+                laps: (2..=50).collect(),
+                pit_loss: (20_000.0, 1_000.0),
+                drift,
+            };
+            simulate(&race, &strategies, 300, 3).unwrap()
+        };
+        let (calm, wide) = (run((0.0, 0.0)), run((0.0, 500.0)));
+        let width = |v: &[f64]| quantile(v, 0.9).unwrap() - quantile(v, 0.1).unwrap();
+        assert!(width(&wide[0]) > 3.0 * width(&calm[0]));
+        for i in 0..300 {
+            let d = |r: &Vec<Vec<f64>>| r[1][i] - r[0][i];
+            assert!((d(&calm) - d(&wide)).abs() < 1e-6);
+        }
     }
 
     #[test]

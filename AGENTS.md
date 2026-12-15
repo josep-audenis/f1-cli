@@ -135,8 +135,9 @@ f1 pace NOR -e monza -s 2025
 4. State it as an estimate. Traffic after rejoining, safety cars and the rival's
    response are not modelled.
 5. Or run it through the fitted model:
-   `f1 simulate monza -s 2025 --driver NOR --pit-laps 41`. Its P50 is a fair estimate.
-   Its P10 to P90 range is too narrow (see `method` and the README's Validation section).
+   `f1 simulate monza -s 2025 --driver NOR --pit-laps 41`. Compare strategies with
+   `delta` and `proposed_faster_share`, which are much sharper than either time. Each
+   time's P10 to P90 is calibrated (see the README's Validation section).
 
 ### Historical best at a circuit
 

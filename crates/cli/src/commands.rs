@@ -1134,6 +1134,156 @@ pub fn pace(
     Ok(r)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn simulate(
+    e: &Engine,
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+    driver: &str,
+    pit_laps: &[u32],
+    compounds: Option<&[String]>,
+    runs: u32,
+    seed: u64,
+) -> Result<Report> {
+    let data = e.simulate(
+        season,
+        &event_sel(event),
+        session,
+        driver,
+        pit_laps,
+        compounds,
+        runs,
+        seed,
+    )?;
+    let (mut r, s) = Report::new("simulate", data, e.now())?;
+    let signed = |ms: i64| {
+        format!(
+            "{}{:.1}s",
+            if ms < 0 { "-" } else { "+" },
+            ms.unsigned_abs() as f64 / 1000.0
+        )
+    };
+    let laps = |v: &[u32]| {
+        if v.is_empty() {
+            "none".to_owned()
+        } else {
+            v.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+        }
+    };
+    let rows = s
+        .strategies
+        .iter()
+        .map(|x| {
+            vec![
+                x.name.clone(),
+                laps(&x.pit_laps),
+                x.compounds.join(" → "),
+                duration_ms(x.time.p10),
+                duration_ms(x.time.p50),
+                duration_ms(x.time.p90),
+            ]
+        })
+        .collect();
+    let head = heading(
+        &s.event,
+        s.session,
+        &format!("Strategy simulation · {}", driver_name(&s.driver)),
+    )
+    .unwrap_or_default();
+    r.sections.push(Section::table(
+        Some(head),
+        vec![
+            col("strategy", "Strategy"),
+            col("pit_laps", "Stops after lap"),
+            col("compounds", "Tyres"),
+            num("p10", "P10"),
+            num("p50", "P50"),
+            num("p90", "P90"),
+        ],
+        rows,
+    ));
+    let m = &s.model;
+    r.sections.push(Section::kv(
+        Some(format!(
+            "Proposed minus actual ({} runs, seed {})",
+            s.runs, s.seed
+        )),
+        vec![
+            ("P50", signed(s.delta.p50)),
+            (
+                "P10 to P90",
+                format!("{} to {}", signed(s.delta.p10), signed(s.delta.p90)),
+            ),
+            (
+                "Proposed faster",
+                format!("{:.0}% of runs", s.proposed_faster_share * 100.0),
+            ),
+            (
+                "Actual time",
+                s.actual_ms
+                    .map(duration_ms)
+                    .unwrap_or_else(|| "did not finish".into()),
+            ),
+            (
+                "Pit loss",
+                format!(
+                    "{:.1}s ±{:.1}s ({} stops)",
+                    m.pit_loss_ms / 1000.0,
+                    m.pit_loss_sd_ms / 1000.0,
+                    m.pit_stops_used
+                ),
+            ),
+            (
+                "Fuel",
+                format!(
+                    "{:+.0} ms per lap ±{:.0}",
+                    m.fuel_ms_per_lap, m.fuel_stderr_ms
+                ),
+            ),
+            (
+                "Lap scatter",
+                format!("{:.0} ms ({} laps fitted)", m.residual_sd_ms, m.laps_used),
+            ),
+        ],
+    ));
+    let compound_rows = m
+        .compounds
+        .iter()
+        .map(|c| {
+            vec![
+                c.compound.clone(),
+                c.laps.to_string(),
+                format!("{:+.0}", c.offset_ms),
+                format!("±{:.0}", c.offset_stderr_ms),
+                format!("{:+.1}", c.wear_ms_per_lap),
+                format!("±{:.1}", c.wear_stderr_ms),
+            ]
+        })
+        .collect();
+    r.sections.push(Section::table(
+        Some(format!(
+            "Model (offsets against {}; wear = ms per lap of tyre age)",
+            m.reference_compound
+        )),
+        vec![
+            col("compound", "Tyre"),
+            num("laps", "Laps"),
+            num("offset_ms", "Offset"),
+            num("offset_stderr_ms", "±SE"),
+            num("wear_ms_per_lap", "Wear"),
+            num("wear_stderr_ms", "±SE"),
+        ],
+        compound_rows,
+    ));
+    if !s.notes.is_empty() {
+        r.sections
+            .push(Section::kv(Some(s.notes.join("\n")), vec![]));
+    }
+    r.csv = Some(0);
+    Ok(r)
+}
+
 pub fn pitstops(e: &Engine, event: &Option<String>, season: SeasonSel) -> Result<Report> {
     let (mut r, p) = Report::new("pitstops", e.pit_stops(season, &event_sel(event))?, e.now())?;
     let rows = p

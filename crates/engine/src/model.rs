@@ -484,6 +484,82 @@ pub struct Pace {
     pub method: Vec<String>,
 }
 
+/// `f1 simulate`: a lap-time model fitted to one race, and strategies run through it.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Simulation {
+    pub event: EventRef,
+    pub session: SessionKind,
+    pub driver: Driver,
+    /// Race distance in laps.
+    pub laps: u32,
+    pub model: SimModel,
+    /// The driver's actual strategy first, then the proposed one.
+    pub strategies: Vec<SimStrategy>,
+    /// Proposed minus actual, per run: negative means the proposed strategy is faster.
+    pub delta: SimSpread<i64>,
+    /// Share of runs in which the proposed strategy is faster (0 to 1).
+    pub proposed_faster_share: f64,
+    /// The driver's real time from lap 2 to the finish, when they finished every lap.
+    pub actual_ms: Option<u64>,
+    pub runs: u32,
+    pub seed: u64,
+    pub method: Vec<String>,
+    /// Warnings about this strategy or this race (e.g. one dry compound only).
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SimModel {
+    /// Clean laps the model was fitted on, all drivers.
+    pub laps_used: u32,
+    /// Lap-to-lap scatter the model does not explain.
+    pub residual_sd_ms: f64,
+    /// Lap-time change per lap of race progress (fuel burn; negative is faster).
+    pub fuel_ms_per_lap: f64,
+    pub fuel_stderr_ms: f64,
+    /// Time lost by one stop against staying out (median over the race's green-flag stops).
+    pub pit_loss_ms: f64,
+    /// Spread of pit loss (interquartile range / 1.349).
+    pub pit_loss_sd_ms: f64,
+    pub pit_stops_used: u32,
+    /// Compound offsets are against this compound.
+    pub reference_compound: String,
+    pub compounds: Vec<SimCompound>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SimCompound {
+    pub compound: String,
+    /// Clean laps on this compound, all drivers.
+    pub laps: u32,
+    /// Lap-time difference against the reference compound on new tyres.
+    pub offset_ms: f64,
+    pub offset_stderr_ms: f64,
+    /// Lap-time change per lap of tyre age, fuel-corrected.
+    pub wear_ms_per_lap: f64,
+    pub wear_stderr_ms: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SimStrategy {
+    /// "actual" or "proposed".
+    pub name: String,
+    /// Stops at the end of these laps.
+    pub pit_laps: Vec<u32>,
+    /// Compound of each stint.
+    pub compounds: Vec<String>,
+    /// Simulated time from lap 2 to the finish, including pit losses.
+    pub time: SimSpread<u64>,
+}
+
+/// 10th, 50th and 90th percentiles over the runs.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct SimSpread<T> {
+    pub p10: T,
+    pub p50: T,
+    pub p90: T,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
 pub struct SectorTime {
     pub ms: u64,

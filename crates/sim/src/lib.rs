@@ -1,0 +1,431 @@
+//! Race strategy simulation: a lap-time model fitted to one race, and a seeded Monte
+//! Carlo over strategies. Pure: no I/O, no dependencies, deterministic for a seed.
+//!
+//! Model, for driver `d` on lap `k` with compound `c` at tyre age `a`:
+//!
+//! ```text
+//! time = base[d] + offset[c] + wear[c] * a + fuel * k + noise
+//! ```
+//!
+//! `offset` is relative to the first compound (alphabetically). Stints start at different
+//! points in the race, which is what separates `fuel` (race progress) from `wear` (tyre
+//! age). Fitted by least squares over every driver's clean laps.
+
+/// One clean lap.
+#[derive(Debug, Clone)]
+pub struct Obs {
+    pub driver: u32,
+    pub lap: u32,
+    pub compound: String,
+    pub tyre_age: u32,
+    pub time_ms: f64,
+}
+
+/// A fitted lap-time model with the covariance of its coefficients.
+#[derive(Debug, Clone)]
+pub struct Fit {
+    drivers: Vec<u32>,
+    /// Sorted; the first is the reference for offsets.
+    pub compounds: Vec<String>,
+    /// Laps per compound, in `compounds` order.
+    pub compound_laps: Vec<usize>,
+    coef: Vec<f64>,
+    cov: Vec<Vec<f64>>,
+    pub residual_sd_ms: f64,
+    pub laps: usize,
+}
+
+/// A coefficient and its standard error.
+pub type Est = (f64, f64);
+
+impl Fit {
+    /// Least squares; `None` when the data cannot identify every coefficient (e.g. one
+    /// stint per driver gives no way to separate fuel from wear).
+    pub fn new(obs: &[Obs]) -> Option<Fit> {
+        let mut drivers: Vec<u32> = obs.iter().map(|o| o.driver).collect();
+        drivers.sort_unstable();
+        drivers.dedup();
+        let mut compounds: Vec<String> = obs.iter().map(|o| o.compound.clone()).collect();
+        compounds.sort();
+        compounds.dedup();
+        let compound_laps = compounds
+            .iter()
+            .map(|c| obs.iter().filter(|o| &o.compound == c).count())
+            .collect();
+        let mut fit = Fit {
+            drivers,
+            compounds,
+            compound_laps,
+            coef: Vec::new(),
+            cov: Vec::new(),
+            residual_sd_ms: 0.0,
+            laps: obs.len(),
+        };
+        let p = fit.width();
+        if obs.len() <= p {
+            return None;
+        }
+        let mut xtx = vec![vec![0.0; p]; p];
+        let mut xty = vec![0.0; p];
+        for o in obs {
+            let x = fit.row(o.driver, &o.compound, o.tyre_age, o.lap)?;
+            for i in 0..p {
+                xty[i] += x[i] * o.time_ms;
+                for j in 0..p {
+                    xtx[i][j] += x[i] * x[j];
+                }
+            }
+        }
+        let inv = invert(xtx)?;
+        fit.coef = (0..p)
+            .map(|i| (0..p).map(|j| inv[i][j] * xty[j]).sum())
+            .collect();
+        let ss: f64 = obs
+            .iter()
+            .filter_map(|o| {
+                Some((o.time_ms - fit.predict(o.driver, &o.compound, o.tyre_age, o.lap)?).powi(2))
+            })
+            .sum();
+        let var = ss / (obs.len() - p) as f64;
+        fit.residual_sd_ms = var.sqrt();
+        fit.cov = inv
+            .into_iter()
+            .map(|r| r.into_iter().map(|x| x * var).collect())
+            .collect();
+        Some(fit)
+    }
+
+    /// Columns: one base per driver, offsets of the non-reference compounds, wear per
+    /// compound, fuel.
+    fn width(&self) -> usize {
+        self.drivers.len() + 2 * self.compounds.len()
+    }
+
+    fn row(&self, driver: u32, compound: &str, age: u32, lap: u32) -> Option<Vec<f64>> {
+        let (nd, nc) = (self.drivers.len(), self.compounds.len());
+        let d = self.drivers.iter().position(|&x| x == driver)?;
+        let c = self.compounds.iter().position(|x| x == compound)?;
+        let mut x = vec![0.0; self.width()];
+        x[d] = 1.0;
+        if c > 0 {
+            x[nd + c - 1] = 1.0;
+        }
+        x[nd + nc - 1 + c] = age as f64;
+        x[nd + 2 * nc - 1] = lap as f64;
+        Some(x)
+    }
+
+    fn est(&self, i: usize) -> Est {
+        (self.coef[i], self.cov[i][i].max(0.0).sqrt())
+    }
+
+    pub fn predict(&self, driver: u32, compound: &str, age: u32, lap: u32) -> Option<f64> {
+        let x = self.row(driver, compound, age, lap)?;
+        Some(x.iter().zip(&self.coef).map(|(a, b)| a * b).sum())
+    }
+
+    /// Lap time change per lap of race progress (fuel burn; negative is faster).
+    pub fn fuel(&self) -> Est {
+        self.est(self.width() - 1)
+    }
+
+    /// Offset against the reference compound (zero for the reference itself).
+    pub fn offset(&self, compound: &str) -> Option<Est> {
+        let c = self.compounds.iter().position(|x| x == compound)?;
+        Some(if c == 0 {
+            (0.0, 0.0)
+        } else {
+            self.est(self.drivers.len() + c - 1)
+        })
+    }
+
+    /// Lap time change per lap of tyre age.
+    pub fn wear(&self, compound: &str) -> Option<Est> {
+        let c = self.compounds.iter().position(|x| x == compound)?;
+        Some(self.est(self.drivers.len() + self.compounds.len() - 1 + c))
+    }
+
+    pub fn has_driver(&self, driver: u32) -> bool {
+        self.drivers.contains(&driver)
+    }
+}
+
+/// A strategy over a whole race: stop at the end of each lap in `pit_laps`, running
+/// `compounds[i]` in stint `i`. The first set starts at `first_age`; later sets are new.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Strategy {
+    pub pit_laps: Vec<u32>,
+    pub compounds: Vec<String>,
+    pub first_age: u32,
+}
+
+impl Strategy {
+    /// Compound and tyre age on `lap` (1-based).
+    fn tyre(&self, lap: u32) -> (&str, u32) {
+        let i = self.pit_laps.iter().filter(|&&p| p < lap).count();
+        let start = if i == 0 { 1 } else { self.pit_laps[i - 1] + 1 };
+        let age = if i == 0 { self.first_age } else { 0 } + (lap - start);
+        (&self.compounds[i], age)
+    }
+}
+
+/// What to simulate.
+pub struct Race<'a> {
+    pub fit: &'a Fit,
+    pub driver: u32,
+    pub total_laps: u32,
+    /// Time lost to one stop against staying out: mean and standard deviation.
+    pub pit_loss: Est,
+}
+
+/// Race time from lap 2 to the finish, plus pit losses, for each strategy in each run:
+/// `out[strategy][run]`. Every run draws one set of model coefficients (from their
+/// fitted uncertainty) and one noise value per lap and per stop, shared by all
+/// strategies, so differences between strategies are not swamped by noise.
+pub fn simulate(
+    race: &Race,
+    strategies: &[Strategy],
+    runs: usize,
+    seed: u64,
+) -> Option<Vec<Vec<f64>>> {
+    let fit = race.fit;
+    if !fit.has_driver(race.driver) {
+        return None;
+    }
+    for s in strategies {
+        if s.compounds.len() != s.pit_laps.len() + 1
+            || s.compounds.iter().any(|c| fit.offset(c).is_none())
+            || s.pit_laps.windows(2).any(|w| w[0] >= w[1])
+            || s.pit_laps.iter().any(|&p| p < 1 || p >= race.total_laps)
+        {
+            return None;
+        }
+    }
+    let chol = cholesky(&fit.cov)?;
+    let max_stops = strategies
+        .iter()
+        .map(|s| s.pit_laps.len())
+        .max()
+        .unwrap_or(0);
+    let mut rng = Rng(seed);
+    let mut out = vec![Vec::with_capacity(runs); strategies.len()];
+    for _ in 0..runs {
+        let z: Vec<f64> = (0..fit.coef.len()).map(|_| rng.normal()).collect();
+        let coef: Vec<f64> = (0..fit.coef.len())
+            .map(|i| fit.coef[i] + (0..=i).map(|j| chol[i][j] * z[j]).sum::<f64>())
+            .collect();
+        let noise: Vec<f64> = (2..=race.total_laps)
+            .map(|_| rng.normal() * fit.residual_sd_ms)
+            .collect();
+        let stops: Vec<f64> = (0..max_stops)
+            .map(|_| race.pit_loss.0 + rng.normal() * race.pit_loss.1)
+            .collect();
+        for (s, total) in strategies.iter().zip(out.iter_mut()) {
+            let mut t: f64 = stops[..s.pit_laps.len()].iter().sum();
+            for (lap, n) in (2..=race.total_laps).zip(&noise) {
+                let (c, age) = s.tyre(lap);
+                let x = fit.row(race.driver, c, age, lap)?;
+                t += x.iter().zip(&coef).map(|(a, b)| a * b).sum::<f64>() + n;
+            }
+            total.push(t);
+        }
+    }
+    Some(out)
+}
+
+/// The `q` quantile (0..=1) of `v`, by nearest rank.
+pub fn quantile(v: &[f64], q: f64) -> Option<f64> {
+    let mut s = v.to_vec();
+    s.sort_by(f64::total_cmp);
+    let i = ((s.len() as f64 - 1.0) * q).round() as usize;
+    s.get(i).copied()
+}
+
+/// Gauss-Jordan inverse with partial pivoting; `None` if singular.
+fn invert(mut a: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
+    let n = a.len();
+    let mut inv: Vec<Vec<f64>> = (0..n)
+        .map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect())
+        .collect();
+    let scale = a
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |m, x| m.max(x.abs()))
+        .max(1.0);
+    for c in 0..n {
+        let p = (c..n).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
+        if a[p][c].abs() < scale * 1e-12 {
+            return None;
+        }
+        a.swap(c, p);
+        inv.swap(c, p);
+        let d = a[c][c];
+        for j in 0..n {
+            a[c][j] /= d;
+            inv[c][j] /= d;
+        }
+        for r in 0..n {
+            if r != c && a[r][c] != 0.0 {
+                let f = a[r][c];
+                for j in 0..n {
+                    a[r][j] -= f * a[c][j];
+                    inv[r][j] -= f * inv[c][j];
+                }
+            }
+        }
+    }
+    Some(inv)
+}
+
+/// Lower-triangular `l` with `l * l^T = a`; `None` if `a` is not positive definite.
+fn cholesky(a: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
+    let n = a.len();
+    let mut l = vec![vec![0.0; n]; n];
+    for i in 0..n {
+        for j in 0..=i {
+            let s: f64 = (0..j).map(|k| l[i][k] * l[j][k]).sum();
+            if i == j {
+                let d = a[i][i] - s;
+                if d <= 0.0 {
+                    return None;
+                }
+                l[i][j] = d.sqrt();
+            } else {
+                l[i][j] = (a[i][j] - s) / l[j][j];
+            }
+        }
+    }
+    Some(l)
+}
+
+/// SplitMix64 with Box-Muller normals: small, seedable, the same on every platform.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform in (0, 1].
+    fn uniform(&mut self) -> f64 {
+        ((self.next() >> 11) + 1) as f64 / (1u64 << 53) as f64
+    }
+
+    fn normal(&mut self) -> f64 {
+        let (u, v) = (self.uniform(), self.uniform());
+        (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fake race: drivers 1 and 2 (driver 2 is 500 ms slower), compounds "A" and "B" (B
+    /// 300 ms faster, wears 50 ms per lap against A's 20), fuel -60 ms per lap, small
+    /// deterministic jitter. Each driver runs A then B, stopping on different laps.
+    fn obs() -> Vec<Obs> {
+        let mut v = Vec::new();
+        for (d, base, stop) in [(1, 90_000.0, 20), (2, 90_500.0, 30)] {
+            for lap in 2..=50u32 {
+                let (c, age, off, wear) = if lap <= stop {
+                    ("A", lap - 1, 0.0, 20.0)
+                } else {
+                    ("B", lap - stop - 1, -300.0, 50.0)
+                };
+                let jitter = ((lap * 7 + d) % 5) as f64 * 10.0 - 20.0;
+                v.push(Obs {
+                    driver: d,
+                    lap,
+                    compound: c.into(),
+                    tyre_age: age,
+                    time_ms: base + off + wear * age as f64 - 60.0 * lap as f64 + jitter,
+                });
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn fit_recovers_the_model() {
+        let f = Fit::new(&obs()).unwrap();
+        let near = |e: Est, x: f64| (e.0 - x).abs() < 5.0;
+        assert!(near(f.fuel(), -60.0), "{:?}", f.fuel());
+        assert!(near(f.wear("A").unwrap(), 20.0));
+        assert!(near(f.wear("B").unwrap(), 50.0));
+        assert!(near(f.offset("B").unwrap(), -300.0));
+        assert_eq!(f.offset("A"), Some((0.0, 0.0)));
+        assert!(f.residual_sd_ms < 20.0);
+        assert_eq!(f.compound_laps, [48, 50]);
+        // One stint per driver on one compound: fuel and wear are the same column.
+        let one: Vec<Obs> = obs().into_iter().filter(|o| o.compound == "A").collect();
+        assert!(Fit::new(&one).is_none());
+    }
+
+    #[test]
+    fn simulate_is_seeded_and_ranks_strategies() {
+        let f = Fit::new(&obs()).unwrap();
+        let race = Race {
+            fit: &f,
+            driver: 1,
+            total_laps: 50,
+            pit_loss: (20_000.0, 1_000.0),
+        };
+        let s = |p: Vec<u32>, c: &[&str]| Strategy {
+            pit_laps: p,
+            compounds: c.iter().map(|x| x.to_string()).collect(),
+            first_age: 0,
+        };
+        let strategies = [
+            s(vec![20], &["A", "B"]),
+            s(vec![], &["A"]),
+            s(vec![10, 30], &["A", "B", "B"]),
+        ];
+        let a = simulate(&race, &strategies, 200, 7).unwrap();
+        assert_eq!(a, simulate(&race, &strategies, 200, 7).unwrap());
+        assert_ne!(a, simulate(&race, &strategies, 200, 8).unwrap());
+        // No stop saves 20 s of pit loss and more than B's pace gain over 30 laps.
+        let p50 = |i: usize| quantile(&a[i], 0.5).unwrap();
+        assert!(p50(1) < p50(0));
+        // The one-stop matches the model's own arithmetic, to within noise.
+        let exact: f64 = 20_000.0
+            + (2..=50)
+                .map(|lap| {
+                    let (c, age) = strategies[0].tyre(lap);
+                    f.predict(1, c, age, lap).unwrap()
+                })
+                .sum::<f64>();
+        assert!((p50(0) - exact).abs() < 2_000.0, "{} vs {exact}", p50(0));
+        // Invalid strategies are refused.
+        assert!(simulate(&race, &[s(vec![20], &["A"])], 1, 1).is_none());
+        assert!(simulate(&race, &[s(vec![20], &["A", "C"])], 1, 1).is_none());
+        assert!(simulate(&race, &[s(vec![30, 20], &["A", "B", "A"])], 1, 1).is_none());
+        assert!(simulate(&race, &[s(vec![50], &["A", "B"])], 1, 1).is_none());
+    }
+
+    #[test]
+    fn tyre_age_by_lap() {
+        let s = Strategy {
+            pit_laps: vec![10],
+            compounds: vec!["A".into(), "B".into()],
+            first_age: 3,
+        };
+        assert_eq!(s.tyre(1), ("A", 3));
+        assert_eq!(s.tyre(10), ("A", 12));
+        assert_eq!(s.tyre(11), ("B", 0));
+        assert_eq!(s.tyre(15), ("B", 4));
+    }
+
+    #[test]
+    fn quantiles() {
+        let v: Vec<f64> = (1..=11).map(f64::from).collect();
+        assert_eq!(quantile(&v, 0.0), Some(1.0));
+        assert_eq!(quantile(&v, 0.5), Some(6.0));
+        assert_eq!(quantile(&v, 1.0), Some(11.0));
+        assert_eq!(quantile(&[], 0.5), None);
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "f1-cli-sim"
+description = "Race strategy simulation for the f1 CLI: lap-time model and Monte Carlo, no I/O"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

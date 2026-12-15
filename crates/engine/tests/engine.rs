@@ -788,6 +788,7 @@ fn simulate_explains_the_actual_race() {
             c,
             500,
             seed,
+            true,
         )
     };
     let s = run(&[40], None, 1).unwrap().data;
@@ -831,8 +832,9 @@ fn simulate_explains_the_actual_race() {
 fn optimize_finds_strategies_against_the_actual_one() {
     let e = offline();
     let monza: EventSel = "monza".parse().unwrap();
-    let run =
-        |driver, seed| e.optimize_strategy(SeasonSel::Year(2025), &monza, None, driver, 300, seed);
+    let run = |driver, seed| {
+        e.optimize_strategy(SeasonSel::Year(2025), &monza, None, driver, 300, seed, true)
+    };
     let o = run("NOR", 1).unwrap().data;
     assert_eq!(o.laps, 53);
     assert_eq!(o.actual.pit_laps, [46]);
@@ -861,8 +863,18 @@ fn optimize_finds_strategies_against_the_actual_one() {
     // The best is at least as fast as what the driver ran.
     assert!(o.candidates[0].delta.p50 <= 0);
     assert_eq!(run("NOR", 1).unwrap().data, o);
+    // Safety cars: drawn by default (they slow the field, so the slow end of the times
+    // moves out), off on request.
+    let sc = o.model.safety_cars.as_ref().unwrap();
+    assert!(sc.race_sc_chance > 0.3 && sc.race_sc_chance < 0.6);
+    let green = e
+        .optimize_strategy(SeasonSel::Year(2025), &monza, None, "NOR", 300, 1, false)
+        .unwrap()
+        .data;
+    assert!(green.model.safety_cars.is_none());
+    assert!(o.actual.time.p90 > green.actual.time.p90 + 60_000);
     assert!(matches!(
-        e.optimize_strategy(SeasonSel::Year(2025), &monza, None, "NOR", 0, 1),
+        e.optimize_strategy(SeasonSel::Year(2025), &monza, None, "NOR", 0, 1, true),
         Err(Error::Usage(_))
     ));
 }

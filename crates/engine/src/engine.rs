@@ -934,6 +934,7 @@ impl Engine {
         compounds: Option<&[String]>,
         runs: u32,
         seed: u64,
+        safety_cars: bool,
     ) -> Result<Sourced<Simulation>> {
         let season = self.norm(season);
         let mut cx = Cx::default();
@@ -960,6 +961,7 @@ impl Engine {
             compounds,
             runs,
             seed,
+            safety_cars,
         };
         let sim = analysis::simulation(e.to_ref(), kind, d, number, &cars, &neutral, &input)?;
         Ok(cx.done(sim))
@@ -967,6 +969,7 @@ impl Engine {
 
     /// Searches pit strategies for one driver through the race's fitted model (see
     /// [`analysis::OPTIMIZE_METHOD`]).
+    #[allow(clippy::too_many_arguments)]
     pub fn optimize_strategy(
         &self,
         season: SeasonSel,
@@ -975,6 +978,7 @@ impl Engine {
         driver: &str,
         runs: u32,
         seed: u64,
+        safety_cars: bool,
     ) -> Result<Sourced<StrategyOptimization>> {
         let season = self.norm(season);
         let mut cx = Cx::default();
@@ -996,7 +1000,17 @@ impl Engine {
             e.season,
             &mut cx.sources,
         )?);
-        let opt = analysis::optimization(e.to_ref(), kind, d, number, &cars, &neutral, runs, seed)?;
+        let opt = analysis::optimization(
+            e.to_ref(),
+            kind,
+            d,
+            number,
+            &cars,
+            &neutral,
+            runs,
+            seed,
+            safety_cars,
+        )?;
         Ok(cx.done(opt))
     }
 

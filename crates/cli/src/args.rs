@@ -345,6 +345,9 @@ pub enum Cmd {
         /// Random seed; the same seed gives the same result.
         #[arg(long, default_value_t = 1)]
         seed: u64,
+        /// Run every lap under green: no random safety cars.
+        #[arg(long)]
+        no_safety_cars: bool,
     },
 
     /// Search for the fastest strategy through the race's model (2023 onwards).
@@ -519,6 +522,9 @@ pub enum OptimizeCmd {
         /// Random seed; the same seed gives the same result.
         #[arg(long, default_value_t = 1)]
         seed: u64,
+        /// Run every lap under green: no random safety cars.
+        #[arg(long)]
+        no_safety_cars: bool,
     },
 }
 

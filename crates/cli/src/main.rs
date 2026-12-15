@@ -281,6 +281,7 @@ fn report(cmd: &Cmd, g: &Global) -> Result<Report> {
                     compounds,
                     runs,
                     seed,
+                    no_safety_cars,
                 } => commands::simulate(
                     &e,
                     event,
@@ -291,6 +292,7 @@ fn report(cmd: &Cmd, g: &Global) -> Result<Report> {
                     compounds.as_deref(),
                     *runs,
                     *seed,
+                    !no_safety_cars,
                 )?,
                 Cmd::Backtest {
                     event,
@@ -317,6 +319,7 @@ fn report(cmd: &Cmd, g: &Global) -> Result<Report> {
                             driver,
                             runs,
                             seed,
+                            no_safety_cars,
                         },
                 } => commands::optimize_strategy(
                     &e,
@@ -326,6 +329,7 @@ fn report(cmd: &Cmd, g: &Global) -> Result<Report> {
                     driver,
                     *runs,
                     *seed,
+                    !no_safety_cars,
                 )?,
                 Cmd::Pitstops { event, season } => commands::pitstops(&e, event, season.sel())?,
                 Cmd::Circuit { circuit } => commands::circuit(&e, circuit)?,

@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `f1 backtest`: checks `f1 simulate` on a past race by fitting on its start and
+  predicting the rest. Results for the 2025 season are in the README.
 - `f1 simulate`: run a different pit strategy for a driver in a past race through a
   lap-time model fitted to that race, with P10 / P50 / P90 times against the actual
   strategy. New dependency-free crate `f1-cli-sim`.

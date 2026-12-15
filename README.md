@@ -53,7 +53,8 @@ Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v
 | `f1 weather [EVENT] [--session S]` | Air/track temperature, rain and wind through a session (2023 onwards) |
 | `f1 race-control [EVENT] [--session S]` | Flags, safety cars, penalties and other race control messages (2023 onwards) |
 | `f1 pace D1 [D2 ...] [-e EVENT] [--session S]` | Clean-lap pace and per-stint degradation slope, with sample sizes and method notes (2023 onwards) |
-| `f1 simulate [EVENT] --driver D --pit-laps 18,36 [--compounds m,h,h] [--seed N]` | Runs a different pit strategy through a lap-time model fitted to the race: P10 / P50 / P90 times against the actual strategy (2023 onwards). An explanation, not a prediction: no safety cars or traffic |
+| `f1 simulate [EVENT] --driver D --pit-laps 18,36 [--compounds m,h,h] [--seed N]` | Runs a different pit strategy through a lap-time model fitted to the race: P10 / P50 / P90 times against the actual strategy (2023 onwards). An explanation, not a prediction: no safety cars or traffic. See [Validation](#validation) |
+| `f1 backtest [EVENT] [--fit-share 0.6]` | Checks `simulate` on a past race: fits on its start, predicts each finisher's time over the rest, and reports how often the real time fell within P10 to P90 |
 | `f1 sectors D1 [D2 ...] [-e EVENT] [--session S]` | Best sectors, ideal lap (sum of best sectors) and speed trap; two drivers add a delta row (2023 onwards) |
 | `f1 gaps D1 [D2 ...] [-e EVENT] [--session S]` | Gap to the leader and to the car ahead at the end of every lap, with race position (races and sprints, 2023 onwards) |
 | `f1 dashboard` | One screen: the next weekend's sessions in local time with a countdown, the last race's top 10, and both championships. Interactive; needs a terminal |
@@ -159,6 +160,35 @@ For example, in an MCP client configuration:
 ```json
 { "mcpServers": { "f1": { "command": "f1", "args": ["mcp", "serve"] } } }
 ```
+
+## Validation
+
+`f1 simulate` is checked with `f1 backtest`. For each race, the model is fitted on the
+first 60% of laps, and each finisher's time over the remaining green-flag laps is
+predicted from the strategy they actually ran. The prediction is then compared with what
+happened.
+
+On the 2025 season (seed 1, 500 runs; reproduce with `f1 backtest <round> -s 2025`):
+
+| | |
+|---|---|
+| Races | 19 of 24. Excluded: 1, 6 (every early stop under a safety car or VSC, so no pit loss to measure), 10 (late safety car), 12 and 13 (wet) |
+| Driver-races | 226 |
+| Real time within P10 to P90 | **38%** (80% if calibrated) |
+| Median absolute error | 7.2 s over the last 17 to 31 laps (about 0.3 s per lap) |
+| Mean error (real minus predicted) | +3.1 s: slightly optimistic |
+| 80th / 90th percentile of absolute error | 13.8 s / 16.4 s |
+
+Best races: Saudi Arabia (64% within, 3.4 s), Japan (56%, 3.9 s), Abu Dhabi (56%, 4.4 s).
+Worst: Monaco (+43 s; drivers managed their pace under the two-stop rule), Netherlands and
+Spain (3 drivers each), Singapore (−14 s).
+
+What this means:
+
+- The P50 is a reasonable estimate. The P10 to P90 range is too narrow by a factor of
+  about 2.5. Treat it as a lower bound; `simulate` says so in its `method` notes.
+- The model knows nothing of pace management, traffic, safety cars or team orders.
+- Calibrating the spread (fitted on one season, checked on another) is the next step.
 
 ## Caching and offline use
 

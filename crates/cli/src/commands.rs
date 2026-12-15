@@ -1284,6 +1284,93 @@ pub fn simulate(
     Ok(r)
 }
 
+pub fn backtest(
+    e: &Engine,
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+    fit_share: f64,
+    runs: u32,
+    seed: u64,
+) -> Result<Report> {
+    let data = e.backtest(season, &event_sel(event), session, fit_share, runs, seed)?;
+    let (mut r, b) = Report::new("backtest", data, e.now())?;
+    let signed = |ms: i64| {
+        format!(
+            "{}{:.1}s",
+            if ms < 0 { "-" } else { "+" },
+            ms.unsigned_abs() as f64 / 1000.0
+        )
+    };
+    let rows = b
+        .drivers
+        .iter()
+        .map(|d| {
+            vec![
+                d.driver
+                    .as_ref()
+                    .and_then(|x| x.code.clone())
+                    .unwrap_or_else(|| format!("#{}", d.car_number)),
+                d.stops_predicted.to_string(),
+                duration_ms(d.actual_ms),
+                duration_ms(d.predicted.p10),
+                duration_ms(d.predicted.p50),
+                duration_ms(d.predicted.p90),
+                signed(d.error_ms),
+                if d.within_p10_p90 { "yes" } else { "no" }.into(),
+            ]
+        })
+        .collect();
+    let head = heading(
+        &b.event,
+        b.session,
+        &format!(
+            "Backtest · fitted on laps 1-{}, {} green laps predicted",
+            b.fit_laps, b.laps_predicted
+        ),
+    )
+    .unwrap_or_default();
+    r.sections.push(Section::table(
+        Some(head),
+        vec![
+            col("code", "Code"),
+            num("stops", "Stops"),
+            num("actual", "Actual"),
+            num("p10", "P10"),
+            num("p50", "P50"),
+            num("p90", "P90"),
+            num("error", "Error"),
+            col("within", "In P10-P90"),
+        ],
+        rows,
+    ));
+    let s = &b.summary;
+    let mut kv = vec![
+        ("Drivers", s.drivers.to_string()),
+        (
+            "Within P10-P90",
+            format!(
+                "{:.0}% (about 80% if calibrated)",
+                s.within_p10_p90_share * 100.0
+            ),
+        ),
+        (
+            "Median |error|",
+            format!("{:.1}s", s.median_abs_error_ms as f64 / 1000.0),
+        ),
+        ("Mean error", signed(s.mean_error_ms.round() as i64)),
+    ];
+    if !b.skipped.is_empty() {
+        kv.push(("Skipped", b.skipped.join("; ")));
+    }
+    r.sections.push(Section::kv(
+        Some(format!("Summary ({} runs, seed {})", b.runs, b.seed)),
+        kv,
+    ));
+    r.csv = Some(0);
+    Ok(r)
+}
+
 pub fn pitstops(e: &Engine, event: &Option<String>, season: SeasonSel) -> Result<Report> {
     let (mut r, p) = Report::new("pitstops", e.pit_stops(season, &event_sel(event))?, e.now())?;
     let rows = p

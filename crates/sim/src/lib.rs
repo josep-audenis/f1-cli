@@ -41,7 +41,12 @@ pub type Est = (f64, f64);
 impl Fit {
     /// Least squares; `None` when the data cannot identify every coefficient (e.g. one
     /// stint per driver gives no way to separate fuel from wear).
-    pub fn new(obs: &[Obs]) -> Option<Fit> {
+    ///
+    /// `fuel_prior` (mean, standard deviation) adds a Gaussian prior on the fuel effect,
+    /// as one extra equation weighted by residual variance over prior variance. When the
+    /// laps identify fuel well it barely moves it; when they do not (part of a race, few
+    /// stints) it keeps fuel near the prior instead of trading it against wear.
+    pub fn new(obs: &[Obs], fuel_prior: Option<Est>) -> Option<Fit> {
         let mut drivers: Vec<u32> = obs.iter().map(|o| o.driver).collect();
         drivers.sort_unstable();
         drivers.dedup();
@@ -76,17 +81,39 @@ impl Fit {
                 }
             }
         }
-        let inv = invert(xtx)?;
-        fit.coef = (0..p)
-            .map(|i| (0..p).map(|j| inv[i][j] * xty[j]).sum())
-            .collect();
-        let ss: f64 = obs
-            .iter()
-            .filter_map(|o| {
-                Some((o.time_ms - fit.predict(o.driver, &o.compound, o.tyre_age, o.lap)?).powi(2))
-            })
-            .sum();
-        let var = ss / (obs.len() - p) as f64;
+        let solve = |lambda: f64, mu: f64| -> Option<(Vec<f64>, Vec<Vec<f64>>)> {
+            let (mut a, mut b) = (xtx.clone(), xty.clone());
+            a[p - 1][p - 1] += lambda;
+            b[p - 1] += lambda * mu;
+            let inv = invert(a)?;
+            let coef = (0..p)
+                .map(|i| (0..p).map(|j| inv[i][j] * b[j]).sum())
+                .collect();
+            Some((coef, inv))
+        };
+        let variance = |fit: &Fit| -> f64 {
+            let ss: f64 = obs
+                .iter()
+                .filter_map(|o| {
+                    let e = o.time_ms - fit.predict(o.driver, &o.compound, o.tyre_age, o.lap)?;
+                    Some(e * e)
+                })
+                .sum();
+            ss / (obs.len() - p) as f64
+        };
+        let (lambda, mu) = match fuel_prior {
+            None => (0.0, 0.0),
+            Some((mu, sd)) => {
+                // Residual variance from a first pass: plain least squares, or with the
+                // prior at a 400 ms lap scatter when the laps alone cannot be solved.
+                let first = solve(0.0, 0.0).or_else(|| solve((400.0 / sd).powi(2), mu))?;
+                fit.coef = first.0;
+                (variance(&fit) / (sd * sd), mu)
+            }
+        };
+        let (coef, inv) = solve(lambda, mu)?;
+        fit.coef = coef;
+        let var = variance(&fit);
         fit.residual_sd_ms = var.sqrt();
         fit.cov = inv
             .into_iter()
@@ -174,11 +201,14 @@ pub struct Race<'a> {
     pub fit: &'a Fit,
     pub driver: u32,
     pub total_laps: u32,
+    /// Laps to time, increasing: 2 to `total_laps` for a race, fewer for a backtest.
+    /// A stop costs `pit_loss` when its out-lap is timed.
+    pub laps: Vec<u32>,
     /// Time lost to one stop against staying out: mean and standard deviation.
     pub pit_loss: Est,
 }
 
-/// Race time from lap 2 to the finish, plus pit losses, for each strategy in each run:
+/// Time over `race.laps`, plus pit losses, for each strategy in each run:
 /// `out[strategy][run]`. Every run draws one set of model coefficients (from their
 /// fitted uncertainty) and one noise value per lap and per stop, shared by all
 /// strategies, so differences between strategies are not swamped by noise.
@@ -214,15 +244,23 @@ pub fn simulate(
         let coef: Vec<f64> = (0..fit.coef.len())
             .map(|i| fit.coef[i] + (0..=i).map(|j| chol[i][j] * z[j]).sum::<f64>())
             .collect();
-        let noise: Vec<f64> = (2..=race.total_laps)
+        let noise: Vec<f64> = race
+            .laps
+            .iter()
             .map(|_| rng.normal() * fit.residual_sd_ms)
             .collect();
         let stops: Vec<f64> = (0..max_stops)
             .map(|_| race.pit_loss.0 + rng.normal() * race.pit_loss.1)
             .collect();
         for (s, total) in strategies.iter().zip(out.iter_mut()) {
-            let mut t: f64 = stops[..s.pit_laps.len()].iter().sum();
-            for (lap, n) in (2..=race.total_laps).zip(&noise) {
+            let mut t: f64 = s
+                .pit_laps
+                .iter()
+                .zip(&stops)
+                .filter(|(p, _)| race.laps.contains(&(**p + 1)))
+                .map(|(_, l)| l)
+                .sum();
+            for (&lap, n) in race.laps.iter().zip(&noise) {
                 let (c, age) = s.tyre(lap);
                 let x = fit.row(race.driver, c, age, lap)?;
                 t += x.iter().zip(&coef).map(|(a, b)| a * b).sum::<f64>() + n;
@@ -352,7 +390,7 @@ mod tests {
 
     #[test]
     fn fit_recovers_the_model() {
-        let f = Fit::new(&obs()).unwrap();
+        let f = Fit::new(&obs(), None).unwrap();
         let near = |e: Est, x: f64| (e.0 - x).abs() < 5.0;
         assert!(near(f.fuel(), -60.0), "{:?}", f.fuel());
         assert!(near(f.wear("A").unwrap(), 20.0));
@@ -363,16 +401,23 @@ mod tests {
         assert_eq!(f.compound_laps, [48, 50]);
         // One stint per driver on one compound: fuel and wear are the same column.
         let one: Vec<Obs> = obs().into_iter().filter(|o| o.compound == "A").collect();
-        assert!(Fit::new(&one).is_none());
+        assert!(Fit::new(&one, None).is_none());
+        // A fuel prior makes it solvable, and pins fuel near the prior.
+        let pinned = Fit::new(&one, Some((-60.0, 5.0))).unwrap();
+        assert!((pinned.fuel().0 + 60.0).abs() < 10.0, "{:?}", pinned.fuel());
+        // With data that identify fuel, a wrong prior barely moves it.
+        let firm = Fit::new(&obs(), Some((-100.0, 15.0))).unwrap();
+        assert!((firm.fuel().0 + 60.0).abs() < 5.0, "{:?}", firm.fuel());
     }
 
     #[test]
     fn simulate_is_seeded_and_ranks_strategies() {
-        let f = Fit::new(&obs()).unwrap();
+        let f = Fit::new(&obs(), None).unwrap();
         let race = Race {
             fit: &f,
             driver: 1,
             total_laps: 50,
+            laps: (2..=50).collect(),
             pit_loss: (20_000.0, 1_000.0),
         };
         let s = |p: Vec<u32>, c: &[&str]| Strategy {

@@ -826,3 +826,30 @@ fn simulate_explains_the_actual_race() {
         Err(Error::NotAvailable(_))
     ));
 }
+
+#[test]
+fn backtest_holds_out_the_end_of_the_race() {
+    let e = offline();
+    let monza: EventSel = "monza".parse().unwrap();
+    let run = |share, seed| e.backtest(SeasonSel::Year(2025), &monza, None, share, 200, seed);
+    let b = run(0.6, 1).unwrap().data;
+    assert_eq!((b.laps, b.fit_laps), (53, 32));
+    assert_eq!(b.laps_predicted, 21);
+    assert_eq!(b.summary.drivers as usize, b.drivers.len());
+    assert!(b.drivers.len() >= 10);
+    // Lapped and retired cars are skipped with a reason, not silently dropped.
+    assert!(
+        b.skipped
+            .iter()
+            .any(|s| s.contains("did not run every lap"))
+    );
+    for d in &b.drivers {
+        assert!(d.predicted.p10 <= d.predicted.p50 && d.predicted.p50 <= d.predicted.p90);
+        assert_eq!(d.error_ms, d.actual_ms as i64 - d.predicted.p50 as i64);
+    }
+    // Sanity bound, not a quality target: errors over 21 laps stay within a minute.
+    assert!(b.summary.median_abs_error_ms < 60_000);
+    assert_eq!(run(0.6, 1).unwrap().data, b);
+    assert!(matches!(run(0.05, 1), Err(Error::Usage(_))));
+    assert!(matches!(run(1.5, 1), Err(Error::Usage(_))));
+}

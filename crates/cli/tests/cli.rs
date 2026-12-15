@@ -321,3 +321,62 @@ fn completions() {
         assert!(ok(&["completions", shell]).contains("standings"));
     }
 }
+
+/// `f1 mcp serve` over real stdio: handshake, tool list, a tool call, an error, a resource.
+#[cfg(feature = "mcp")]
+#[test]
+fn mcp_server_round_trip() {
+    use std::collections::HashMap;
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_f1"))
+        .args(["mcp", "serve", "--offline", "--cache-dir"])
+        .arg(&fixtures)
+        .env("F1_NOW", NOW)
+        .env_remove("F1_FORMAT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("run f1 mcp serve");
+    let mut stdin = child.stdin.take().unwrap();
+    let requests = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"results","arguments":{"event":"monza","season":2025}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"results","arguments":{"event":"nowhere","season":2025}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"schema://f1/results"}}"#,
+    ];
+    for r in requests {
+        writeln!(stdin, "{r}").unwrap();
+    }
+    // Responses can come in any order; read until all five are in, then close stdin.
+    let mut got: HashMap<u64, Value> = HashMap::new();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    while got.len() < 5 {
+        let m: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        got.insert(m["id"].as_u64().unwrap(), m["result"].clone());
+    }
+    drop(stdin);
+    child.wait().unwrap();
+
+    assert_eq!(got[&1]["serverInfo"]["name"], "f1");
+    let tools = got[&2]["tools"].as_array().unwrap();
+    let results = tools.iter().find(|t| t["name"] == "results").unwrap();
+    assert_eq!(results["outputSchema"]["$id"], "f1/results@1");
+    assert!(!tools.iter().any(|t| t["name"] == "cache_clear"));
+
+    let doc = &got[&3]["structuredContent"];
+    assert_eq!(got[&3]["isError"], false);
+    assert_valid("results", doc);
+    assert_eq!(doc["meta"]["resolved"][1]["note"], "monza");
+
+    assert_eq!(got[&4]["isError"], true);
+    let err: Value = serde_json::from_str(got[&4]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(err["error"]["exit_code"], 3);
+
+    assert_eq!(got[&5]["contents"][0]["mimeType"], "application/json");
+}

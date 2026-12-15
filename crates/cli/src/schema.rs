@@ -227,7 +227,7 @@ pub fn get(name: &str) -> Option<Value> {
     Some(s)
 }
 
-fn kinds_for(path: &str) -> Vec<&'static str> {
+pub fn kinds_for(path: &str) -> Vec<&'static str> {
     KINDS
         .iter()
         .filter(|k| {

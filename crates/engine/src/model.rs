@@ -552,6 +552,41 @@ pub struct SimStrategy {
     pub time: SimSpread<u64>,
 }
 
+/// `f1 optimize strategy`: the fastest strategies the race's model finds for one driver.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct StrategyOptimization {
+    pub event: EventRef,
+    pub session: SessionKind,
+    pub driver: Driver,
+    /// Race distance in laps.
+    pub laps: u32,
+    pub model: SimModel,
+    /// The driver's actual strategy, simulated alongside the candidates.
+    pub actual: SimStrategy,
+    /// Best first, by the median of candidate minus actual.
+    pub candidates: Vec<StrategyCandidate>,
+    /// Strategies screened by the model's expected time before the best were simulated.
+    pub screened: u32,
+    pub runs: u32,
+    pub seed: u64,
+    pub method: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct StrategyCandidate {
+    /// Stops at the end of these laps.
+    pub pit_laps: Vec<u32>,
+    /// Compound of each stint.
+    pub compounds: Vec<String>,
+    /// Simulated time from lap 2 to the finish, including pit losses.
+    pub time: SimSpread<u64>,
+    /// Candidate minus actual, per run: negative means the candidate is faster.
+    pub delta: SimSpread<i64>,
+    /// Share of runs in which the candidate is faster than the actual strategy (0 to 1).
+    pub faster_share: f64,
+}
+
 /// `f1 backtest`: the model fitted on the start of a race, checked on the rest.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Backtest {

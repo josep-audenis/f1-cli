@@ -347,6 +347,12 @@ pub enum Cmd {
         seed: u64,
     },
 
+    /// Search for the fastest strategy through the race's model (2023 onwards).
+    Optimize {
+        #[command(subcommand)]
+        target: OptimizeCmd,
+    },
+
     /// Check `simulate` on a past race: fit on its start, predict the rest (2023 onwards).
     #[command(
         after_help = "Fits the simulate model to the first part of the race only, predicts each finisher's\ntime over the rest from the strategy they actually ran, and compares. About 80% of\ndrivers within P10 to P90 means the spread is honest. See `method` in the JSON.\n\nExamples:\n  f1 backtest monza -s 2025\n  f1 backtest monza -s 2025 --fit-share 0.5"
@@ -489,6 +495,31 @@ pub enum McpCmd {
     /// Run the MCP server on stdin / stdout. Global flags (--offline, --cache-dir, --refresh)
     /// apply to every tool call.
     Serve,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OptimizeCmd {
+    /// The fastest pit strategies for one driver, against the one they ran.
+    #[command(
+        after_help = "Screens every strategy of up to 2 stops through the simulate model, then simulates the\nbest pit laps for each tyre sequence against the driver's actual strategy. Fitted on\nthe race itself: it finds what would have been fastest in clean air, not what a team\ncould have known. See `method` in the JSON.\n\nExamples:\n  f1 optimize strategy monza -s 2025 --driver NOR\n  f1 optimize strategy monza -s 2025 -d LEC --runs 5000"
+    )]
+    Strategy {
+        /// Event selector [default: last].
+        event: Option<String>,
+        #[command(flatten)]
+        season: SeasonArg,
+        #[command(flatten)]
+        session: SessionArg,
+        /// Driver selector.
+        #[arg(short, long)]
+        driver: String,
+        /// Monte Carlo runs.
+        #[arg(long, default_value_t = 2000)]
+        runs: u32,
+        /// Random seed; the same seed gives the same result.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+    },
 }
 
 #[derive(Debug, Subcommand)]

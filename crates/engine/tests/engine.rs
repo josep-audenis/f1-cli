@@ -828,6 +828,46 @@ fn simulate_explains_the_actual_race() {
 }
 
 #[test]
+fn optimize_finds_strategies_against_the_actual_one() {
+    let e = offline();
+    let monza: EventSel = "monza".parse().unwrap();
+    let run =
+        |driver, seed| e.optimize_strategy(SeasonSel::Year(2025), &monza, None, driver, 300, seed);
+    let o = run("NOR", 1).unwrap().data;
+    assert_eq!(o.laps, 53);
+    assert_eq!(o.actual.pit_laps, [46]);
+    assert!(o.screened > 1000);
+    assert_eq!(o.candidates.len(), 10);
+    let mut seen = Vec::new();
+    for c in &o.candidates {
+        // Rules and search bounds: start tyre kept, two dry compounds, 5-lap stints.
+        assert_eq!(c.compounds[0], "MEDIUM");
+        assert!(c.compounds.iter().any(|x| x != "MEDIUM"));
+        assert!(c.pit_laps.len() <= 2);
+        let mut b = vec![0];
+        b.extend(&c.pit_laps);
+        b.push(53);
+        assert!(b.windows(2).all(|w| w[1] - w[0] >= 5));
+        assert!(c.delta.p10 <= c.delta.p50 && c.delta.p50 <= c.delta.p90);
+        // One candidate per tyre sequence.
+        assert!(!seen.contains(&c.compounds));
+        seen.push(c.compounds.clone());
+    }
+    assert!(
+        o.candidates
+            .windows(2)
+            .all(|w| w[0].delta.p50 <= w[1].delta.p50)
+    );
+    // The best is at least as fast as what the driver ran.
+    assert!(o.candidates[0].delta.p50 <= 0);
+    assert_eq!(run("NOR", 1).unwrap().data, o);
+    assert!(matches!(
+        e.optimize_strategy(SeasonSel::Year(2025), &monza, None, "NOR", 0, 1),
+        Err(Error::Usage(_))
+    ));
+}
+
+#[test]
 fn backtest_holds_out_the_end_of_the_race() {
     let e = offline();
     let monza: EventSel = "monza".parse().unwrap();

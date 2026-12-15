@@ -1284,6 +1284,107 @@ pub fn simulate(
     Ok(r)
 }
 
+pub fn optimize_strategy(
+    e: &Engine,
+    event: &Option<String>,
+    season: SeasonSel,
+    session: Option<SessionKind>,
+    driver: &str,
+    runs: u32,
+    seed: u64,
+) -> Result<Report> {
+    let data = e.optimize_strategy(season, &event_sel(event), session, driver, runs, seed)?;
+    let (mut r, s) = Report::new("optimize.strategy", data, e.now())?;
+    let signed = |ms: i64| {
+        format!(
+            "{}{:.1}s",
+            if ms < 0 { "-" } else { "+" },
+            ms.unsigned_abs() as f64 / 1000.0
+        )
+    };
+    let laps = |v: &[u32]| {
+        if v.is_empty() {
+            "none".to_owned()
+        } else {
+            v.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+        }
+    };
+    let mut rows = vec![vec![
+        "actual".to_owned(),
+        laps(&s.actual.pit_laps),
+        s.actual.compounds.join(" → "),
+        duration_ms(s.actual.time.p50),
+        String::new(),
+        String::new(),
+        String::new(),
+    ]];
+    rows.extend(s.candidates.iter().enumerate().map(|(i, c)| {
+        vec![
+            (i + 1).to_string(),
+            laps(&c.pit_laps),
+            c.compounds.join(" → "),
+            duration_ms(c.time.p50),
+            signed(c.delta.p50),
+            format!("{} to {}", signed(c.delta.p10), signed(c.delta.p90)),
+            format!("{:.0}%", c.faster_share * 100.0),
+        ]
+    }));
+    let head = heading(
+        &s.event,
+        s.session,
+        &format!("Strategy search · {}", driver_name(&s.driver)),
+    )
+    .unwrap_or_default();
+    r.sections.push(Section::table(
+        Some(head),
+        vec![
+            col("rank", "#"),
+            col("pit_laps", "Stops after lap"),
+            col("compounds", "Tyres"),
+            num("p50", "P50"),
+            num("delta_p50", "vs actual"),
+            col("delta_p10_p90", "P10 to P90"),
+            num("faster_share", "Faster"),
+        ],
+        rows,
+    ));
+    let m = &s.model;
+    r.sections.push(Section::kv(
+        Some(format!(
+            "{} strategies screened, best {} simulated ({} runs, seed {})",
+            s.screened,
+            s.candidates.len(),
+            s.runs,
+            s.seed
+        )),
+        vec![
+            (
+                "Pit loss",
+                format!(
+                    "{:.1}s ±{:.1}s ({} stops)",
+                    m.pit_loss_ms / 1000.0,
+                    m.pit_loss_sd_ms / 1000.0,
+                    m.pit_stops_used
+                ),
+            ),
+            (
+                "Wear",
+                m.compounds
+                    .iter()
+                    .map(|c| format!("{} {:+.0} ms/lap", c.compound, c.wear_ms_per_lap))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+        ],
+    ));
+    if !s.notes.is_empty() {
+        r.sections
+            .push(Section::kv(Some(s.notes.join("\n")), vec![]));
+    }
+    r.csv = Some(0);
+    Ok(r)
+}
+
 pub fn backtest(
     e: &Engine,
     event: &Option<String>,

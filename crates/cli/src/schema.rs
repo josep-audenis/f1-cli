@@ -140,6 +140,12 @@ pub const KINDS: &[Kind] = &[
         schema: || schema_for!(Envelope<Simulation>),
     },
     Kind {
+        name: "optimize.strategy",
+        command: "f1 optimize strategy",
+        description: "The fastest pit strategies the race's model finds for one driver",
+        schema: || schema_for!(Envelope<StrategyOptimization>),
+    },
+    Kind {
         name: "backtest",
         command: "f1 backtest",
         description: "The simulate model fitted on the start of a race, checked on the rest",

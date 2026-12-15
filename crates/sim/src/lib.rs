@@ -277,6 +277,83 @@ pub fn simulate(
     Some(out)
 }
 
+/// Mean time of `strategy` over `race.laps`, plus pit losses: the model's expected value,
+/// with no sampling. Cheap enough to screen thousands of strategies.
+pub fn expected(race: &Race, strategy: &Strategy) -> Option<f64> {
+    let stops = strategy
+        .pit_laps
+        .iter()
+        .filter(|p| race.laps.contains(&(**p + 1)))
+        .count() as f64;
+    let mut t = stops * race.pit_loss.0 + race.drift.0 * race.laps.len() as f64;
+    for &lap in &race.laps {
+        let (c, age) = strategy.tyre(lap);
+        t += race.fit.predict(race.driver, c, age, lap)?;
+    }
+    Some(t)
+}
+
+/// Every strategy of up to `max_stops` stops over `total_laps`: each stint at least
+/// `min_stint` laps, the first on `first` (at `first_age`), later ones on any of
+/// `compounds`, and at least `min_distinct` different compounds over the race.
+pub fn strategies(
+    compounds: &[String],
+    first: &str,
+    first_age: u32,
+    total_laps: u32,
+    max_stops: usize,
+    min_stint: u32,
+    min_distinct: usize,
+) -> Vec<Strategy> {
+    let mut out = Vec::new();
+    // Pit-lap sets, built stop by stop; every stint, the last included, keeps `min_stint`.
+    let mut pits: Vec<Vec<u32>> = vec![Vec::new()];
+    for stops in 0..=max_stops {
+        if stops > 0 {
+            pits = pits
+                .iter()
+                .filter(|p| p.len() == stops - 1)
+                .flat_map(|p| {
+                    let from = p.last().map_or(0, |&l| l) + min_stint;
+                    (from..=total_laps.saturating_sub(min_stint)).map(move |l| {
+                        let mut q = p.clone();
+                        q.push(l);
+                        q
+                    })
+                })
+                .collect();
+        }
+        for p in pits.iter().filter(|p| p.len() == stops) {
+            let mut sets: Vec<Vec<String>> = vec![vec![first.to_owned()]];
+            for _ in 0..stops {
+                sets = sets
+                    .into_iter()
+                    .flat_map(|s| {
+                        compounds.iter().map(move |c| {
+                            let mut t = s.clone();
+                            t.push(c.clone());
+                            t
+                        })
+                    })
+                    .collect();
+            }
+            for c in sets {
+                let mut d = c.clone();
+                d.sort();
+                d.dedup();
+                if d.len() >= min_distinct {
+                    out.push(Strategy {
+                        pit_laps: p.clone(),
+                        compounds: c,
+                        first_age,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The `q` quantile (0..=1) of `v`, by nearest rank.
 pub fn quantile(v: &[f64], q: f64) -> Option<f64> {
     let mut s = v.to_vec();
@@ -486,6 +563,49 @@ mod tests {
             let d = |r: &Vec<Vec<f64>>| r[1][i] - r[0][i];
             assert!((d(&calm) - d(&wide)).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn strategies_respect_stints_and_compounds() {
+        let c = ["A".to_string(), "B".to_string()];
+        let all = strategies(&c, "A", 2, 20, 2, 5, 2);
+        // One stop: laps 5..=15, second stint on B (A would be one compound): 11.
+        // Two stops: pairs with gaps of 5 and a last stint of 5 (21 pairs), three
+        // compound pairs each (AA is one compound): 63.
+        assert_eq!(all.len(), 11 + 63);
+        for s in &all {
+            assert_eq!(s.compounds[0], "A");
+            assert_eq!(s.first_age, 2);
+            let mut bounds = vec![0];
+            bounds.extend(&s.pit_laps);
+            bounds.push(20);
+            assert!(bounds.windows(2).all(|w| w[1] - w[0] >= 5));
+        }
+        assert_eq!(strategies(&c, "A", 0, 20, 0, 5, 1).len(), 1);
+        assert!(strategies(&c, "A", 0, 20, 0, 5, 2).is_empty());
+    }
+
+    #[test]
+    fn expected_is_the_mean_of_the_runs() {
+        let f = Fit::new(&obs(), None).unwrap();
+        let race = Race {
+            fit: &f,
+            driver: 1,
+            total_laps: 50,
+            laps: (2..=50).collect(),
+            pit_loss: (20_000.0, 1_000.0),
+            drift: (10.0, 100.0),
+        };
+        let s = Strategy {
+            pit_laps: vec![25],
+            compounds: vec!["A".into(), "B".into()],
+            first_age: 0,
+        };
+        let e = expected(&race, &s).unwrap();
+        let runs = &simulate(&race, std::slice::from_ref(&s), 4000, 9).unwrap()[0];
+        let mean = runs.iter().sum::<f64>() / runs.len() as f64;
+        // Run sd is about 100 ms x 49 laps = 4.9 s; 4000 runs give a mean within ~0.3 s.
+        assert!((mean - e).abs() < 400.0, "mean {mean} expected {e}");
     }
 
     #[test]

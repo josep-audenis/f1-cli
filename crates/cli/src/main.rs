@@ -15,7 +15,7 @@ use clap::{CommandFactory, Parser};
 use f1_cli_engine::{Engine, EngineConfig, Error, NetworkMode};
 use serde_json::json;
 
-use args::{CacheCmd, Cli, Cmd, Format, Global, RecordArg};
+use args::{CacheCmd, Cli, Cmd, Format, Global, OptimizeCmd, RecordArg};
 use f1_cli_engine::model::RecordKind;
 use output::{Report, Section, Style, col, num, opt};
 
@@ -305,6 +305,25 @@ fn report(cmd: &Cmd, g: &Global) -> Result<Report> {
                     season.sel(),
                     session.sel(),
                     *fit_share,
+                    *runs,
+                    *seed,
+                )?,
+                Cmd::Optimize {
+                    target:
+                        OptimizeCmd::Strategy {
+                            event,
+                            season,
+                            session,
+                            driver,
+                            runs,
+                            seed,
+                        },
+                } => commands::optimize_strategy(
+                    &e,
+                    event,
+                    season.sel(),
+                    session.sel(),
+                    driver,
                     *runs,
                     *seed,
                 )?,

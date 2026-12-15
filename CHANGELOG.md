@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `f1 optimize strategy`: screens every strategy of up to 2 stops through the race's
+  fitted model, then simulates the best pit laps for each tyre sequence against the
+  driver's actual strategy, with the delta and how often each is faster. Also an MCP tool.
 - `f1 simulate` and `f1 backtest`: a pace-drift term calibrated on 2024 races, so P10 to
   P90 now holds about 80% of real times (84% on 2025, held out). Strategy deltas are
   unchanged.

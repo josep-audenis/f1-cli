@@ -113,6 +113,12 @@ fn every_data_command_emits_a_valid_envelope() {
             &["backtest", "monza", "-s", "2025", "--runs", "100"],
         ),
         (
+            "optimize.strategy",
+            &[
+                "optimize", "strategy", "monza", "-s", "2025", "-d", "NOR", "--runs", "100",
+            ],
+        ),
+        (
             "simulate",
             &[
                 "simulate",

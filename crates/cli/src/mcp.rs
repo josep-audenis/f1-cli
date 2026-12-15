@@ -312,6 +312,7 @@ mod tests {
             "pace",
             "replay",
             "race-control",
+            "optimize_strategy",
             "cache_status",
             "about",
         ] {

@@ -54,6 +54,7 @@ Prebuilt binaries for Linux, macOS and Windows will be on GitHub Releases from v
 | `f1 race-control [EVENT] [--session S]` | Flags, safety cars, penalties and other race control messages (2023 onwards) |
 | `f1 pace D1 [D2 ...] [-e EVENT] [--session S]` | Clean-lap pace and per-stint degradation slope, with sample sizes and method notes (2023 onwards) |
 | `f1 simulate [EVENT] --driver D --pit-laps 18,36 [--compounds m,h,h] [--seed N]` | Runs a different pit strategy through a lap-time model fitted to the race: P10 / P50 / P90 times against the actual strategy (2023 onwards). An explanation, not a prediction: no safety cars or traffic. See [Validation](#validation) |
+| `f1 optimize strategy [EVENT] --driver D [--runs N] [--seed N]` | Searches every strategy of up to 2 stops through the same model and simulates the best pit laps for each tyre sequence against the driver's actual strategy. Shows what would have been fastest in clean air, not what a team could have known |
 | `f1 backtest [EVENT] [--fit-share 0.6]` | Checks `simulate` on a past race: fits on its start, predicts each finisher's time over the rest, and reports how often the real time fell within P10 to P90 |
 | `f1 sectors D1 [D2 ...] [-e EVENT] [--session S]` | Best sectors, ideal lap (sum of best sectors) and speed trap; two drivers add a delta row (2023 onwards) |
 | `f1 gaps D1 [D2 ...] [-e EVENT] [--session S]` | Gap to the leader and to the car ahead at the end of every lap, with race position (races and sprints, 2023 onwards) |

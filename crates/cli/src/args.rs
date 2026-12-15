@@ -30,7 +30,7 @@ pub struct Cli {
     pub command: Cmd,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 pub struct Global {
     /// Output format. Table is for humans; json and csv are stable contracts.
     #[arg(short, long, global = true, value_enum, env = "F1_FORMAT", default_value_t = Format::Table)]
@@ -420,11 +420,24 @@ pub enum Cmd {
         commands: bool,
     },
 
+    /// Serve the read commands as tools for AI assistants (Model Context Protocol).
+    Mcp {
+        #[command(subcommand)]
+        action: McpCmd,
+    },
+
     /// Shell completion script.
     Completions { shell: clap_complete::Shell },
 
     /// Version, data sources, licences and cache location.
     About,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McpCmd {
+    /// Run the MCP server on stdin / stdout. Global flags (--offline, --cache-dir, --refresh)
+    /// apply to every tool call.
+    Serve,
 }
 
 #[derive(Debug, Subcommand)]

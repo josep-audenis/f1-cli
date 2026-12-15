@@ -28,11 +28,15 @@ csv = "1"
 anyhow = "1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 ratatui = { version = "0.30.2", optional = true }
+rmcp = { version = "=3.14.0", optional = true, default-features = false, features = ["server", "transport-io"] }
+tokio = { version = "1", optional = true, features = ["rt"] }
 
 [features]
-default = ["tui"]
+default = ["tui", "mcp"]
 # Interactive views (`f1 replay`). Without it, replay prints one frame.
 tui = ["dep:ratatui"]
+# `f1 mcp serve`: an MCP server over stdio.
+mcp = ["dep:rmcp", "dep:tokio"]
 
 [dev-dependencies]
 insta = "1"

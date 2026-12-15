@@ -39,6 +39,9 @@ output is for humans and can change.
 Telemetry distance is integrated from speed, so it is approximate. OpenF1 overtakes
 include position changes from pit stops and penalties.
 
+**MCP.** `f1 mcp serve` exposes every read command as an MCP tool over stdio. Tool
+results are the same envelopes as `--format json`.
+
 **`f1 dashboard` is for humans only** and exits 2 outside a terminal. Use `f1 next`,
 `f1 results` and `f1 standings` instead.
 

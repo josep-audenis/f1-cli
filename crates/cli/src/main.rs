@@ -1,5 +1,7 @@
 mod args;
 mod commands;
+#[cfg(feature = "mcp")]
+mod mcp;
 mod output;
 mod schema;
 #[cfg(feature = "tui")]
@@ -104,7 +106,48 @@ fn run(cli: &Cli, style: &Style) -> Result<()> {
             };
             return emit(format!("{}\n", serde_json::to_string_pretty(&doc)?).as_bytes());
         }
+        Cmd::Mcp { .. } => {
+            #[cfg(feature = "mcp")]
+            return mcp::serve(g);
+            #[cfg(not(feature = "mcp"))]
+            return Err(
+                Error::Usage("this build has no MCP server (the `mcp` feature)".into()).into(),
+            );
+        }
+        #[cfg(feature = "tui")]
+        Cmd::Dashboard if terminal(g) => return tui::dashboard::run(&engine(g)?),
+        #[cfg(feature = "tui")]
+        Cmd::Replay {
+            event,
+            season,
+            session,
+            lap: None,
+        } if terminal(g) => {
+            let data =
+                engine(g)?.replay(season.sel(), &commands::event_sel(event), session.sel())?;
+            return tui::run(&data.data);
+        }
+        cmd => report(cmd, g)?,
+    };
+    let mut buf = Vec::new();
+    output::render(&report, g.format, style, &mut buf)?;
+    emit(&buf)
+}
+
+/// Whether the interactive views can run: table output, and a terminal on both ends.
+#[cfg(feature = "tui")]
+fn terminal(g: &Global) -> bool {
+    g.format == Format::Table && io::stdout().is_terminal() && io::stdin().is_terminal()
+}
+
+/// The report of a non-interactive command. Shared by the CLI and the MCP server, so it
+/// never writes to stdout.
+fn report(cmd: &Cmd, g: &Global) -> Result<Report> {
+    Ok(match cmd {
         Cmd::About => about(g)?,
+        Cmd::Completions { .. } | Cmd::Schema { .. } | Cmd::Mcp { .. } => {
+            return Err(Error::Usage("this command has no report".into()).into());
+        }
         cmd => {
             let e = engine(g)?;
             match cmd {
@@ -212,14 +255,6 @@ fn run(cli: &Cli, style: &Style) -> Result<()> {
                     commands::overtakes(&e, event, season.sel(), session.sel(), driver.as_deref())?
                 }
                 Cmd::Dashboard => {
-                    let interactive = g.format == Format::Table
-                        && io::stdout().is_terminal()
-                        && io::stdin().is_terminal();
-                    #[cfg(feature = "tui")]
-                    if interactive {
-                        return tui::dashboard::run(&e);
-                    }
-                    let _ = interactive; // unused without the `tui` feature
                     return Err(Error::Usage(
                         "the dashboard is interactive and needs a terminal (and the `tui` feature); \
                          for scripts use `f1 next`, `f1 results` and `f1 standings`"
@@ -235,29 +270,17 @@ fn run(cli: &Cli, style: &Style) -> Result<()> {
                 } => {
                     let data =
                         e.replay(season.sel(), &commands::event_sel(event), session.sel())?;
-                    let interactive = lap.is_none()
-                        && g.format == Format::Table
-                        && io::stdout().is_terminal()
-                        && io::stdin().is_terminal();
-                    #[cfg(feature = "tui")]
-                    if interactive {
-                        return tui::run(&data.data);
-                    }
-                    let _ = interactive; // unused without the `tui` feature
                     commands::replay_frame(&e, data, *lap)?
                 }
                 Cmd::Pitstops { event, season } => commands::pitstops(&e, event, season.sel())?,
                 Cmd::Circuit { circuit } => commands::circuit(&e, circuit)?,
                 Cmd::Cache { action } => cache(&e, action, g)?,
-                Cmd::Completions { .. } | Cmd::Schema { .. } | Cmd::About => {
+                Cmd::Completions { .. } | Cmd::Schema { .. } | Cmd::About | Cmd::Mcp { .. } => {
                     unreachable!("handled above")
                 }
             }
         }
-    };
-    let mut buf = Vec::new();
-    output::render(&report, g.format, style, &mut buf)?;
-    emit(&buf)
+    })
 }
 
 /// Writes to stdout; a closed pipe (`f1 ... | head`) is not an error.
@@ -420,6 +443,20 @@ fn exit_code(e: &anyhow::Error) -> u8 {
     }
 }
 
+/// `{"error": {code, message, exit_code, candidates?}}`, as printed on stderr with `-f json`.
+fn error_json(e: &anyhow::Error) -> serde_json::Value {
+    let engine_err = e.downcast_ref::<Error>();
+    let mut body = json!({
+        "code": engine_err.map_or("internal", |e| e.code()),
+        "message": format!("{e:#}"),
+        "exit_code": exit_code(e),
+    });
+    if let Some(Error::Ambiguous { candidates, .. }) = engine_err {
+        body["candidates"] = json!(candidates);
+    }
+    json!({ "error": body })
+}
+
 fn report_error(e: &anyhow::Error, format: Format, color: bool) -> ExitCode {
     let code = exit_code(e);
     let engine_err = e.downcast_ref::<Error>();
@@ -429,15 +466,7 @@ fn report_error(e: &anyhow::Error, format: Format, color: bool) -> ExitCode {
     };
     let mut err = io::stderr().lock();
     if format == Format::Json {
-        let mut body = json!({
-            "code": engine_err.map_or("internal", |e| e.code()),
-            "message": format!("{e:#}"),
-            "exit_code": code,
-        });
-        if let Some(c) = &candidates {
-            body["candidates"] = json!(c);
-        }
-        let _ = writeln!(err, "{}", json!({ "error": body }));
+        let _ = writeln!(err, "{}", error_json(e));
     } else {
         let label = if color {
             "\x1b[1;31merror:\x1b[0m"

@@ -136,6 +136,24 @@ milliseconds). Commands without a tabular form reject `-f csv` with exit code 2.
 | 5 | `--offline` and the data is not cached |
 | 6 | Data not available (e.g. a race not run yet, or outside provider coverage) |
 
+### MCP server
+
+`f1 mcp serve` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on
+stdin / stdout, so AI assistants can call `f1` directly. Every read command is a tool
+(`results`, `standings`, `pace`, `replay`, ...) that takes the command's own arguments and
+returns the same JSON envelope as `--format json`, with its JSON Schema as the output
+schema. Errors return the `-f json` error object. The schemas are also resources:
+`schema://f1/<kind>` and `schema://f1/commands`.
+
+Not exposed: `dashboard` (interactive), `cache clear` and `cache download`. Global flags
+given to `serve` (`--offline`, `--cache-dir`, `--refresh`) apply to every call.
+
+For example, in an MCP client configuration:
+
+```json
+{ "mcpServers": { "f1": { "command": "f1", "args": ["mcp", "serve"] } } }
+```
+
 ## Caching and offline use
 
 Responses are cached as plain JSON files in your platform cache directory. `f1 about`

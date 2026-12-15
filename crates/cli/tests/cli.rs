@@ -380,3 +380,67 @@ fn mcp_server_round_trip() {
 
     assert_eq!(got[&5]["contents"][0]["mimeType"], "application/json");
 }
+
+/// The AGENTS.md recipes: every command runs offline and every field they name exists.
+#[test]
+fn agents_md_recipes_hold() {
+    let recipes: &[(&[&str], &[&str])] = &[
+        (
+            &["pace", "NOR", "PIA", "-e", "monza", "-s", "2025"],
+            &[
+                "/data/median_delta_ms",
+                "/data/drivers/0/median_ms",
+                "/data/drivers/0/laps_clean",
+                "/data/drivers/0/stdev_ms",
+                "/data/drivers/0/stints/0/compound",
+                "/data/drivers/0/stints/0/laps",
+                "/data/drivers/0/stints/0/median_ms",
+                "/data/drivers/0/stints/0/slope_ms_per_lap",
+                "/data/drivers/0/stints/0/slope_stderr_ms",
+                "/data/method",
+            ],
+        ),
+        (
+            &["pitstops", "monza", "-s", "2025"],
+            &["/data/entries/0/duration_ms"],
+        ),
+        (
+            &["replay", "monza", "-s", "2025", "--lap", "41"],
+            &["/data/cars/0/gap_to_leader_ms", "/data/cars/0/laps_down"],
+        ),
+        (
+            &["circuit", "monaco"],
+            &[
+                "/data/winners/0/driver/id",
+                "/data/winners/0/team/id",
+                "/data/winners/0/grid",
+                "/data/winners/0/pole_start",
+            ],
+        ),
+        (
+            &["gaps", "PIA", "-e", "monza", "-s", "2025"],
+            &[
+                "/data/drivers/0/laps/0/lap",
+                "/data/drivers/0/laps/0/interval_ms",
+                "/data/drivers/0/laps/0/position",
+                "/data/method",
+            ],
+        ),
+        (
+            &["laps", "PIA", "monza", "-s", "2025"],
+            &[
+                "/data/laps/0/lap",
+                "/data/laps/0/pit_out_lap",
+                "/data/laps/0/stint",
+                "/data/laps/0/time_ms",
+            ],
+        ),
+        (&["race-control", "monza", "-s", "2025"], &["/data"]),
+    ];
+    for (args, fields) in recipes {
+        let doc = json(args);
+        for f in *fields {
+            assert!(doc.pointer(f).is_some(), "f1 {args:?}: no {f}");
+        }
+    }
+}

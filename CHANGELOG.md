@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `f1 simulate`: run a different pit strategy for a driver in a past race through a
+  lap-time model fitted to that race, with P10 / P50 / P90 times against the actual
+  strategy. New dependency-free crate `f1-cli-sim`.
 - `f1 mcp serve`: every read command as an MCP tool over stdio.
 - AGENTS.md recipes for common race questions.
 - `f1 replay`: interactive replay of races and sprints, with a track map of estimated car

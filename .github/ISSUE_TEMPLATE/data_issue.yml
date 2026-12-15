@@ -1,0 +1,29 @@
+name: Wrong or missing data
+description: A result, time or name that does not match the official record.
+labels: [data]
+body:
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      render: sh
+      placeholder: f1 qualifying monza -s 2025 -f json
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is wrong
+      description: The value shown and the correct value.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source for the correct value
+      description: A link to an official or reliable record.
+  - type: markdown
+    attributes:
+      value: |
+        Data comes from Jolpica and OpenF1 (see `meta.sources` in JSON output). If the
+        provider itself is wrong, it may need fixing upstream.

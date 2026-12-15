@@ -1,0 +1,20 @@
+name: Feature request
+description: A new command, flag or output.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to find out or do?
+      description: The question you want answered, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed command or output
+      render: sh
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today instead

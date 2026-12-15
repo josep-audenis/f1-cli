@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- `f1 mcp serve`: every read command as an MCP tool over stdio.
+- AGENTS.md recipes for common race questions.
+- `f1 replay`: interactive replay of races and sprints, with a track map of estimated car
+  positions.
+- `f1 dashboard`: the next weekend, the last race and both championships on one screen.
+- `f1 telemetry`, `f1 sectors`, `f1 gaps`, `f1 overtakes` and `f1 pace` from OpenF1
+  session data (2023 onwards), with sparkline charts in table output.
+- `--career`, `f1 compare`, `f1 records`, `f1 laps`, `f1 pitstops` and
+  `f1 cache download`.
+- Sprint qualifying from OpenF1.
+- Schedule, results, qualifying and standings back to 1950, with table, JSON and CSV
+  output.
+
+[Unreleased]: https://github.com/josep-audenis/f1-cli/commits/main

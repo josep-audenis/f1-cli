@@ -11,7 +11,8 @@ All notable changes to this project are documented here. The format follows
 - `f1 simulate` and `f1 optimize strategy`: random safety cars and virtual safety cars in
   every run. Rates are fitted on 2023 and 2024 races (48% of 2025 races were predicted to
   have an SC, and 50% did). Laps under them run at the field's pace and stops under them
-  cost less. New `model.safety_cars` in the output; `--no-safety-cars` turns them off.
+  cost less. `--safety-cars actual` replays the race's own instead (from race control),
+  and `--safety-cars off` turns them off. New `model.safety_cars` in the output.
 - `f1 optimize strategy`: screens every strategy of up to 2 stops through the race's
   fitted model, then simulates the best pit laps for each tyre sequence against the
   driver's actual strategy, with the delta and how often each is faster. Also an MCP tool.

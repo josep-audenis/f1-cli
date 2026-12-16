@@ -139,8 +139,10 @@ f1 pace NOR -e monza -s 2025
    `f1 simulate monza -s 2025 --driver NOR --pit-laps 41`. Compare strategies with
    `delta` and `proposed_faster_share`, which are much sharper than either time. Each
    time's P10 to P90 is calibrated (see the README's Validation section). Random safety
-   cars are included (`model.safety_cars`); `--no-safety-cars` compares under green only.
-   The race's real safety cars are not replayed, and strategies do not react to one.
+   cars are included (`model.safety_cars`). `--safety-cars actual` replays the race's own
+   (listed in `model.safety_cars.actual`): use it for "what if they had stopped under that
+   safety car". `--safety-cars off` compares under green only. Strategies do not react
+   to a safety car.
 6. To find the best stop rather than test one:
    `f1 optimize strategy monza -s 2025 --driver NOR`. Read `candidates[].delta` and
    `faster_share`. Candidates whose delta ranges overlap are not meaningfully

@@ -525,25 +525,52 @@ pub struct SimModel {
     /// Compound offsets are against this compound.
     pub reference_compound: String,
     pub compounds: Vec<SimCompound>,
-    /// Random safety cars in the runs; `null` with --no-safety-cars.
+    /// Safety cars in the runs; `null` with `--safety-cars off`.
     pub safety_cars: Option<SimSafetyCars>,
 }
 
-/// Safety car (SC) and virtual safety car (VSC) rates, the same for every circuit.
+/// Which safety cars `simulate` and `optimize` run with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SafetyCars {
+    /// Drawn in every run at rates fitted on past races.
+    Random,
+    /// The race's own neutralisations, the same in every run.
+    Actual,
+    /// Every lap under green.
+    Off,
+}
+
+/// Safety cars (SC) and virtual safety cars (VSC) in the runs: random, at rates that are
+/// the same for every circuit, or the race's own.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct SimSafetyCars {
-    /// Chance of an SC from lap 1.
-    pub sc_start_chance: f64,
-    /// Chance per green lap, from lap 2, that an SC / VSC starts.
-    pub sc_per_lap: f64,
-    pub vsc_per_lap: f64,
+    /// `random` or `actual` (see `--safety-cars`).
+    pub mode: SafetyCars,
     /// Pit loss under an SC / VSC, as a share of the green-flag loss.
     pub sc_pit_loss_share: f64,
     pub vsc_pit_loss_share: f64,
-    /// Chance of at least one SC in a race of this length.
-    pub race_sc_chance: f64,
-    /// Chance of at least one SC or VSC in a race of this length.
-    pub race_sc_or_vsc_chance: f64,
+    /// Random mode: chance of an SC from lap 1. `null` in actual mode, as are the rates
+    /// and chances below.
+    pub sc_start_chance: Option<f64>,
+    /// Random mode: chance per green lap, from lap 2, that an SC / VSC starts.
+    pub sc_per_lap: Option<f64>,
+    pub vsc_per_lap: Option<f64>,
+    /// Random mode: chance of at least one SC in a race of this length.
+    pub race_sc_chance: Option<f64>,
+    /// Random mode: chance of at least one SC or VSC in a race of this length.
+    pub race_sc_or_vsc_chance: Option<f64>,
+    /// Actual mode: the race's neutralisations, as replayed. Empty in random mode.
+    pub actual: Vec<SimNeutralisation>,
+}
+
+/// Laps (inclusive) the race ran under an SC or VSC. Red flags count as an SC.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SimNeutralisation {
+    /// `sc` or `vsc`.
+    pub kind: String,
+    pub from_lap: u32,
+    pub to_lap: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]

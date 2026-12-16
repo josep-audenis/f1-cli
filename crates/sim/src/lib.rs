@@ -210,7 +210,8 @@ pub struct Race<'a> {
     /// changes): mean and standard deviation. Drawn once per run and added to every timed
     /// lap, so it widens each strategy's spread but cancels in their difference.
     pub drift: Est,
-    /// Random safety cars and virtual safety cars; `None` runs every lap under green.
+    /// Safety cars and virtual safety cars, random or the race's own; `None` runs every
+    /// lap under green.
     pub neutral: Option<Neutral>,
 }
 
@@ -231,10 +232,13 @@ pub struct Neutral {
     /// Lap time under a safety car / virtual safety car, as a multiple of a green lap.
     pub sc_lap_factor: f64,
     pub vsc_lap_factor: f64,
+    /// The race's own flag on each lap, 1-based (index 0 unused; missing laps are
+    /// green). When set, every run uses it instead of drawing at the rates above.
+    pub actual: Option<Vec<Flag>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Flag {
+pub enum Flag {
     Green,
     Sc,
     Vsc,
@@ -243,6 +247,9 @@ enum Flag {
 impl Neutral {
     /// The flag on each lap, 1-based (index 0 unused), for one run.
     fn draw(&self, total_laps: u32, rng: &mut Rng) -> Vec<Flag> {
+        if let Some(f) = &self.actual {
+            return f.clone();
+        }
         let n = total_laps as usize;
         let mut flags = vec![Flag::Green; n + 1];
         let pick = |v: &[u32], rng: &mut Rng| {
@@ -274,6 +281,28 @@ impl Neutral {
         }
         flags
     }
+
+    /// Lap time under `flag` as a multiple of a green lap; `None` when green.
+    fn lap_factor(&self, flag: Flag) -> Option<f64> {
+        match flag {
+            Flag::Green => None,
+            Flag::Sc => Some(self.sc_lap_factor),
+            Flag::Vsc => Some(self.vsc_lap_factor),
+        }
+    }
+
+    /// Pit loss under `flag`, as a share of the green-flag loss.
+    fn pit_factor(&self, flag: Flag) -> f64 {
+        match flag {
+            Flag::Green => 1.0,
+            Flag::Sc => self.sc_pit_factor,
+            Flag::Vsc => self.vsc_pit_factor,
+        }
+    }
+}
+
+fn flag_at(flags: &[Flag], lap: u32) -> Flag {
+    flags.get(lap as usize).copied().unwrap_or(Flag::Green)
 }
 
 /// Time over `race.laps`, plus pit losses, for each strategy in each run:
@@ -325,28 +354,18 @@ pub fn simulate(
             .neutral
             .as_ref()
             .map(|n| (n, n.draw(race.total_laps, &mut rng)));
-        let flag = |lap: u32| {
-            flags
-                .as_ref()
-                .and_then(|(_, f)| f.get(lap as usize).copied())
-                .unwrap_or(Flag::Green)
-        };
         // A neutralised lap is run at the field's pace, whatever the tyres: the model's
         // lap on the reference compound, new, scaled; the same for every strategy.
         let slow = |lap: u32| -> Option<f64> {
-            let (n, _) = flags.as_ref()?;
-            let k = match flag(lap) {
-                Flag::Green => return None,
-                Flag::Sc => n.sc_lap_factor,
-                Flag::Vsc => n.vsc_lap_factor,
-            };
+            let (n, f) = flags.as_ref()?;
+            let k = n.lap_factor(flag_at(f, lap))?;
             let x = fit.row(race.driver, &fit.compounds[0], 0, lap)?;
             Some(k * x.iter().zip(&coef).map(|(a, b)| a * b).sum::<f64>())
         };
-        let stop_factor = |p: u32| match (flags.as_ref(), flag(p)) {
-            (Some((n, _)), Flag::Sc) => n.sc_pit_factor,
-            (Some((n, _)), Flag::Vsc) => n.vsc_pit_factor,
-            _ => 1.0,
+        let stop_factor = |p: u32| {
+            flags
+                .as_ref()
+                .map_or(1.0, |(n, f)| n.pit_factor(flag_at(f, p)))
         };
         for (s, total) in strategies.iter().zip(out.iter_mut()) {
             let mut t: f64 = s
@@ -373,19 +392,35 @@ pub fn simulate(
 }
 
 /// Mean time of `strategy` over `race.laps`, plus pit losses: the model's expected value,
-/// with no sampling. Cheap enough to screen thousands of strategies.
-// shortcut: ignores `race.neutral` (cheaper stops under a safety car shift every strategy
-// about equally); screening only, the shortlist is simulated with it.
+/// with no sampling. Cheap enough to screen thousands of strategies. Applies the race's
+/// own neutralisations (`Neutral::actual`) when set.
+// shortcut: ignores random safety cars (cheaper stops under one shift every strategy
+// about equally); screening only, the shortlist is simulated with them.
 pub fn expected(race: &Race, strategy: &Strategy) -> Option<f64> {
-    let stops = strategy
+    let actual = race
+        .neutral
+        .as_ref()
+        .and_then(|n| Some((n, n.actual.as_deref()?)));
+    let stops: f64 = strategy
         .pit_laps
         .iter()
         .filter(|p| race.laps.contains(&(**p + 1)))
-        .count() as f64;
+        .map(|&p| actual.map_or(1.0, |(n, f)| n.pit_factor(flag_at(f, p))))
+        .sum();
     let mut t = stops * race.pit_loss.0 + race.drift.0 * race.laps.len() as f64;
     for &lap in &race.laps {
-        let (c, age) = strategy.tyre(lap);
-        t += race.fit.predict(race.driver, c, age, lap)?;
+        let slow = actual.and_then(|(n, f)| n.lap_factor(flag_at(f, lap)));
+        t += match slow {
+            Some(k) => {
+                k * race
+                    .fit
+                    .predict(race.driver, &race.fit.compounds[0], 0, lap)?
+            }
+            None => {
+                let (c, age) = strategy.tyre(lap);
+                race.fit.predict(race.driver, c, age, lap)?
+            }
+        };
     }
     Some(t)
 }
@@ -719,6 +754,7 @@ mod tests {
             vsc_pit_factor: 0.8,
             sc_lap_factor: 1.5,
             vsc_lap_factor: 1.1,
+            actual: None,
         }
     }
 
@@ -772,6 +808,41 @@ mod tests {
             let saved = d(&green, i) - d(&sc, i);
             assert!((7_000.0..13_000.0).contains(&saved), "{saved}");
         }
+    }
+
+    #[test]
+    fn actual_neutralisations_are_replayed() {
+        let f = Fit::new(&obs(), None).unwrap();
+        let mut flags = vec![Flag::Green; 51];
+        flags[20..=22].fill(Flag::Sc);
+        let race = |actual: Option<Vec<Flag>>| Race {
+            fit: &f,
+            driver: 1,
+            total_laps: 50,
+            laps: (2..=50).collect(),
+            pit_loss: (20_000.0, 0.0),
+            drift: (0.0, 0.0),
+            neutral: actual.map(|a| Neutral {
+                actual: Some(a),
+                ..neutral(0.0, 0.0, vec![1])
+            }),
+        };
+        let s = |p: u32| Strategy {
+            pit_laps: vec![p],
+            compounds: vec!["A".into(), "B".into()],
+            first_age: 0,
+        };
+        let (green, sc) = (race(None), race(Some(flags)));
+        // A stop on lap 21, under the safety car, saves about half of the 20 s pit loss
+        // against a stop on lap 30; laps 20 to 22 stop counting tyre differences.
+        let d = |r: &Race| expected(r, &s(21)).unwrap() - expected(r, &s(30)).unwrap();
+        let saved = d(&green) - d(&sc);
+        assert!((7_000.0..13_000.0).contains(&saved), "{saved}");
+        // Every run replays the same flags, so the runs average to `expected`.
+        let runs = &simulate(&sc, &[s(21)], 4000, 9).unwrap()[0];
+        let mean = runs.iter().sum::<f64>() / runs.len() as f64;
+        let e = expected(&sc, &s(21)).unwrap();
+        assert!((mean - e).abs() < 400.0, "mean {mean} expected {e}");
     }
 
     #[test]

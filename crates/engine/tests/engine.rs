@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use f1_cli_engine::cache::{Cache, Entry};
-use f1_cli_engine::model::{Lap, Outcome, RaceKind, RecordKind, SessionKind};
+use f1_cli_engine::model::{Lap, Outcome, RaceKind, RecordKind, SafetyCars, SessionKind};
 use f1_cli_engine::{Engine, EngineConfig, Error, EventSel, NetworkMode, SeasonSel};
 
 const NOW: &str = "2026-12-14T12:00:00Z";
@@ -788,7 +788,7 @@ fn simulate_explains_the_actual_race() {
             c,
             500,
             seed,
-            true,
+            SafetyCars::Random,
         )
     };
     let s = run(&[40], None, 1).unwrap().data;
@@ -833,7 +833,15 @@ fn optimize_finds_strategies_against_the_actual_one() {
     let e = offline();
     let monza: EventSel = "monza".parse().unwrap();
     let run = |driver, seed| {
-        e.optimize_strategy(SeasonSel::Year(2025), &monza, None, driver, 300, seed, true)
+        e.optimize_strategy(
+            SeasonSel::Year(2025),
+            &monza,
+            None,
+            driver,
+            300,
+            seed,
+            SafetyCars::Random,
+        )
     };
     let o = run("NOR", 1).unwrap().data;
     assert_eq!(o.laps, 53);
@@ -866,15 +874,33 @@ fn optimize_finds_strategies_against_the_actual_one() {
     // Safety cars: drawn by default (they slow the field, so the slow end of the times
     // moves out), off on request.
     let sc = o.model.safety_cars.as_ref().unwrap();
-    assert!(sc.race_sc_chance > 0.3 && sc.race_sc_chance < 0.6);
-    let green = e
-        .optimize_strategy(SeasonSel::Year(2025), &monza, None, "NOR", 300, 1, false)
-        .unwrap()
-        .data;
+    let chance = sc.race_sc_chance.unwrap();
+    assert!(chance > 0.3 && chance < 0.6);
+    assert!(sc.actual.is_empty());
+    let mode = |m| {
+        e.optimize_strategy(SeasonSel::Year(2025), &monza, None, "NOR", 300, 1, m)
+            .unwrap()
+            .data
+    };
+    let green = mode(SafetyCars::Off);
     assert!(green.model.safety_cars.is_none());
     assert!(o.actual.time.p90 > green.actual.time.p90 + 60_000);
+    // Monza 2025 had no safety car: replaying the race's own runs every lap under green.
+    let actual = mode(SafetyCars::Actual);
+    let sc = actual.model.safety_cars.as_ref().unwrap();
+    assert_eq!(sc.mode, SafetyCars::Actual);
+    assert!(sc.actual.is_empty() && sc.race_sc_chance.is_none());
+    assert_eq!(actual.candidates, green.candidates);
     assert!(matches!(
-        e.optimize_strategy(SeasonSel::Year(2025), &monza, None, "NOR", 0, 1, true),
+        e.optimize_strategy(
+            SeasonSel::Year(2025),
+            &monza,
+            None,
+            "NOR",
+            0,
+            1,
+            SafetyCars::Random
+        ),
         Err(Error::Usage(_))
     ));
 }

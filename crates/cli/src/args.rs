@@ -345,9 +345,9 @@ pub enum Cmd {
         /// Random seed; the same seed gives the same result.
         #[arg(long, default_value_t = 1)]
         seed: u64,
-        /// Run every lap under green: no random safety cars.
-        #[arg(long)]
-        no_safety_cars: bool,
+        /// Safety cars: drawn at random in every run, the race's own, or none.
+        #[arg(long, value_name = "MODE", default_value = "random")]
+        safety_cars: SafetyCarsValue,
     },
 
     /// Search for the fastest strategy through the race's model (2023 onwards).
@@ -522,10 +522,27 @@ pub enum OptimizeCmd {
         /// Random seed; the same seed gives the same result.
         #[arg(long, default_value_t = 1)]
         seed: u64,
-        /// Run every lap under green: no random safety cars.
-        #[arg(long)]
-        no_safety_cars: bool,
+        /// Safety cars: drawn at random in every run, the race's own, or none.
+        #[arg(long, value_name = "MODE", default_value = "random")]
+        safety_cars: SafetyCarsValue,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum SafetyCarsValue {
+    Random,
+    Actual,
+    Off,
+}
+
+impl From<SafetyCarsValue> for f1_cli_engine::model::SafetyCars {
+    fn from(v: SafetyCarsValue) -> Self {
+        match v {
+            SafetyCarsValue::Random => Self::Random,
+            SafetyCarsValue::Actual => Self::Actual,
+            SafetyCarsValue::Off => Self::Off,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]

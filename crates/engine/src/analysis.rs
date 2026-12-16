@@ -5,11 +5,13 @@ use jiff::Timestamp;
 
 use crate::model::{
     Backtest, BacktestDriver, BacktestSummary, Driver, DriverPace, DriverSectors, EventRef, Lap,
-    RaceControlMessage, SectorTime, SessionKind, SimCompound, SimModel, SimSafetyCars, SimSpread,
-    SimStrategy, Simulation, StintPace, StrategyCandidate, StrategyOptimization, TelemetrySample,
+    RaceControlMessage, SafetyCars, SectorTime, SessionKind, SimCompound, SimModel,
+    SimNeutralisation, SimSafetyCars, SimSpread, SimStrategy, Simulation, StintPace,
+    StrategyCandidate, StrategyOptimization, TelemetrySample,
 };
 use crate::replay::CarLaps;
 use crate::{Error, Result};
+use f1_cli_sim::Flag;
 
 /// What sector numbers mean. Shipped with every `Sectors` output.
 pub const SECTORS_METHOD: &[&str] = &[
@@ -149,26 +151,74 @@ pub const METHOD: &[&str] = &[
 
 /// Lap ranges (inclusive) run under safety car, virtual safety car or red flag.
 pub fn neutralised_laps(msgs: &[RaceControlMessage]) -> Vec<(u32, u32)> {
+    spans(&neutralisations(msgs))
+}
+
+/// [`neutralised_laps`] with the kind of each: `Sc` or `Vsc`.
+// shortcut: a red flag counts as a safety car (a stop under it is not free); fine while
+// red flags are this rare.
+pub fn neutralisations(msgs: &[RaceControlMessage]) -> Vec<(u32, u32, Flag)> {
     let mut out = Vec::new();
-    let mut open: Option<u32> = None;
+    let mut open: Option<(u32, Flag)> = None;
     for m in msgs {
         let Some(lap) = m.lap else { continue };
         let text = m.message.to_uppercase();
+        let kind = if text.contains("VIRTUAL") {
+            Flag::Vsc
+        } else {
+            Flag::Sc
+        };
         if m.category == "SafetyCar" && text.contains("DEPLOYED") {
-            open.get_or_insert(lap);
+            let o = open.get_or_insert((lap, kind));
+            if kind == Flag::Sc {
+                o.1 = Flag::Sc; // a VSC turned into a safety car
+            }
         } else if m.category == "SafetyCar"
             && (text.contains("IN THIS LAP") || text.contains("ENDING"))
         {
-            out.push((open.take().unwrap_or(lap), lap));
+            let (start, kind) = open.take().unwrap_or((lap, kind));
+            out.push((start, lap, kind));
         }
         if m.flag.as_deref() == Some("RED") {
-            out.push((lap, lap + 1)); // the stopped lap and the restart lap
+            out.push((lap, lap + 1, Flag::Sc)); // the stopped lap and the restart lap
         }
     }
-    if let Some(start) = open {
-        out.push((start, u32::MAX)); // never withdrawn: neutralised to the end
+    if let Some((start, kind)) = open {
+        out.push((start, u32::MAX, kind)); // never withdrawn: neutralised to the end
     }
     out
+}
+
+fn spans(neutral: &[(u32, u32, Flag)]) -> Vec<(u32, u32)> {
+    neutral.iter().map(|&(a, b, _)| (a, b)).collect()
+}
+
+/// The flag on each lap, 1-based, over `laps` laps; an SC wins over an overlapping VSC.
+fn race_flags(neutral: &[(u32, u32, Flag)], laps: u32) -> Vec<Flag> {
+    let mut f = vec![Flag::Green; laps as usize + 1];
+    for &(a, b, kind) in neutral {
+        for l in a.max(1)..=b.min(laps) {
+            if f[l as usize] != Flag::Sc {
+                f[l as usize] = kind;
+            }
+        }
+    }
+    f
+}
+
+fn neutral_model(
+    mode: SafetyCars,
+    neutral: &[(u32, u32, Flag)],
+    laps: u32,
+) -> Option<f1_cli_sim::Neutral> {
+    match mode {
+        SafetyCars::Off => None,
+        SafetyCars::Random => Some(safety_car_model()),
+        SafetyCars::Actual => Some(f1_cli_sim::Neutral {
+            actual: Some(race_flags(neutral, laps)),
+            ..safety_car_model()
+        }),
+    }
 }
 
 /// Laps fit for pace comparison (see [`METHOD`]).
@@ -279,7 +329,7 @@ pub const SIM_METHOD: &[&str] = &[
     "One lap-time model is fitted to this race by least squares over every driver's clean laps (see pace): a base pace per driver, an offset and a wear rate per compound, and a fuel effect per lap of race progress. Stints starting at different points in the race separate fuel from wear.",
     "Pit loss is the median, over green-flag stops in this race, of in-lap plus out-lap time minus the model's two laps; its spread is the interquartile range / 1.349.",
     "Each run draws the model's coefficients from their fitted uncertainty, one noise value per lap and one pit loss per stop. Both strategies share the draws, so their difference is sharper than either time.",
-    "Each run draws random safety cars and virtual safety cars (see `model.safety_cars`, and the README's Validation section): a neutralised lap is run at the field's pace whatever the tyres, and a stop under one costs less. Rates are fitted on 2023 and 2024 races and the same for every circuit; the race's own neutralisations are not replayed. Strategies keep their pit laps and do not react to a safety car. Off with --no-safety-cars.",
+    "Safety cars and virtual safety cars (see `model.safety_cars`, and the README's Validation section): a neutralised lap is run at the field's pace whatever the tyres, and a stop under one costs less. By default each run draws them at random, at rates fitted on 2023 and 2024 races and the same for every circuit. With --safety-cars actual every run replays the race's own (red flags count as a safety car); with --safety-cars off every lap is green. Strategies keep their pit laps and do not react to a safety car.",
     "Not modelled: traffic and overtaking, track position, rivals' reactions, tyre sets already used before the race, and cliffs in tyre wear beyond the laps observed. Times exclude lap 1.",
     "Fitted on the race it simulates, so it explains rather than predicts.",
     "Each run also draws a pace drift per lap (standard deviation 490 ms) for what the model cannot see: pace management, traffic, track changes. It is calibrated on 2024 races so that 80% of real times fall within P10 to P90. On 2025 races, held out, 84% did (`f1 backtest`; see the README's Validation section). The drift is the same for both strategies, so it widens their times but not their difference.",
@@ -291,7 +341,7 @@ pub struct SimInput<'a> {
     pub compounds: Option<&'a [String]>,
     pub runs: u32,
     pub seed: u64,
-    pub safety_cars: bool,
+    pub safety_cars: SafetyCars,
 }
 
 /// `f1 simulate` from every car's laps (see [`SIM_METHOD`]).
@@ -301,13 +351,14 @@ pub fn simulation(
     driver: Driver,
     number: u32,
     cars: &[CarLaps],
-    neutral: &[(u32, u32)],
+    neutral: &[(u32, u32, Flag)],
     input: &SimInput,
 ) -> Result<Simulation> {
     use f1_cli_sim::{Race, Strategy, simulate};
     let safety_cars = input.safety_cars;
     let laps = race_laps(cars);
-    let fit = fit_race(cars, neutral, laps)?;
+    let spans = spans(neutral);
+    let fit = fit_race(cars, &spans, laps)?;
     let mine = cars
         .iter()
         .find(|c| c.number == number)
@@ -367,7 +418,7 @@ pub fn simulation(
         first_age,
     };
 
-    let (med, pit_sd, pit_stops_used) = pit_loss(cars, &fit, neutral, laps)?;
+    let (med, pit_sd, pit_stops_used) = pit_loss(cars, &fit, &spans, laps)?;
 
     let race = Race {
         fit: &fit,
@@ -376,7 +427,7 @@ pub fn simulation(
         laps: (2..=laps).collect(),
         pit_loss: (med, pit_sd),
         drift: PACE_DRIFT_MS,
-        neutral: safety_cars.then(safety_car_model),
+        neutral: neutral_model(safety_cars, neutral, laps),
     };
     let strategies = [actual, proposed];
     let runs = simulate(&race, &strategies, input.runs as usize, input.seed).ok_or_else(|| {
@@ -420,14 +471,28 @@ pub fn simulation(
                 .into(),
         );
     }
-    notes.extend(model_notes(&fit, neutral, laps, &strategies[1].compounds));
+    notes.extend(model_notes(
+        &fit,
+        &spans,
+        safety_cars,
+        laps,
+        &strategies[1].compounds,
+    ));
 
     Ok(Simulation {
         event,
         session,
         driver,
         laps,
-        model: sim_model(&fit, med, pit_sd, pit_stops_used, laps, safety_cars),
+        model: sim_model(
+            &fit,
+            med,
+            pit_sd,
+            pit_stops_used,
+            laps,
+            safety_cars,
+            neutral,
+        ),
         strategies: out,
         delta: ms_signed(d),
         proposed_faster_share: deltas.iter().filter(|&&x| x < 0.0).count() as f64
@@ -484,6 +549,7 @@ pub fn safety_car_model() -> f1_cli_sim::Neutral {
         vsc_pit_factor: 0.82,
         sc_lap_factor: 1.48,
         vsc_lap_factor: 1.11,
+        actual: None,
     }
 }
 
@@ -493,22 +559,35 @@ fn sim_model(
     pit_sd: f64,
     stops: u32,
     laps: u32,
-    safety_cars: bool,
+    mode: SafetyCars,
+    neutral: &[(u32, u32, Flag)],
 ) -> SimModel {
     let fuel = fit.fuel();
-    let sc = safety_cars.then(|| {
-        let n = safety_car_model();
-        let green = laps.saturating_sub(1) as f64;
-        SimSafetyCars {
-            sc_start_chance: n.sc_start,
-            sc_per_lap: n.sc_per_lap,
-            vsc_per_lap: n.vsc_per_lap,
-            sc_pit_loss_share: n.sc_pit_factor,
-            vsc_pit_loss_share: n.vsc_pit_factor,
-            race_sc_chance: 1.0 - (1.0 - n.sc_start) * (-n.sc_per_lap * green).exp(),
-            race_sc_or_vsc_chance: 1.0
-                - (1.0 - n.sc_start) * (-(n.sc_per_lap + n.vsc_per_lap) * green).exp(),
-        }
+    let n = safety_car_model();
+    let random = (mode == SafetyCars::Random).then_some(());
+    let green = laps.saturating_sub(1) as f64;
+    let sc = (mode != SafetyCars::Off).then(|| SimSafetyCars {
+        mode,
+        sc_pit_loss_share: n.sc_pit_factor,
+        vsc_pit_loss_share: n.vsc_pit_factor,
+        sc_start_chance: random.map(|_| n.sc_start),
+        sc_per_lap: random.map(|_| n.sc_per_lap),
+        vsc_per_lap: random.map(|_| n.vsc_per_lap),
+        race_sc_chance: random.map(|_| 1.0 - (1.0 - n.sc_start) * (-n.sc_per_lap * green).exp()),
+        race_sc_or_vsc_chance: random
+            .map(|_| 1.0 - (1.0 - n.sc_start) * (-(n.sc_per_lap + n.vsc_per_lap) * green).exp()),
+        actual: match mode {
+            SafetyCars::Actual => neutral
+                .iter()
+                .filter(|&&(a, _, _)| a <= laps)
+                .map(|&(a, b, kind)| SimNeutralisation {
+                    kind: if kind == Flag::Vsc { "vsc" } else { "sc" }.into(),
+                    from_lap: a,
+                    to_lap: b.min(laps),
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
     });
     SimModel {
         safety_cars: sc,
@@ -543,12 +622,13 @@ fn sim_model(
 fn model_notes(
     fit: &f1_cli_sim::Fit,
     neutral: &[(u32, u32)],
+    mode: SafetyCars,
     laps: u32,
     compounds: &[String],
 ) -> Vec<String> {
     let mut notes = Vec::new();
-    if neutral.iter().any(|&(a, _)| a <= laps) {
-        notes.push("This race had safety car, virtual safety car or red flag laps; they are left out of the fit and not simulated, so actual_ms can be slower than every run.".into());
+    if neutral.iter().any(|&(a, _)| a <= laps) && mode != SafetyCars::Actual {
+        notes.push("This race had safety car, virtual safety car or red flag laps; they are left out of the fit and not replayed, so actual_ms can be slower than every run. --safety-cars actual replays them.".into());
     }
     for c in compounds {
         if let Some(i) = fit.compounds.iter().position(|x| x == c)
@@ -585,14 +665,15 @@ pub fn optimization(
     driver: Driver,
     number: u32,
     cars: &[CarLaps],
-    neutral: &[(u32, u32)],
+    neutral: &[(u32, u32, Flag)],
     runs: u32,
     seed: u64,
-    safety_cars: bool,
+    safety_cars: SafetyCars,
 ) -> Result<StrategyOptimization> {
     use f1_cli_sim::{Race, expected, simulate, strategies};
     let laps = race_laps(cars);
-    let fit = fit_race(cars, neutral, laps)?;
+    let spans = spans(neutral);
+    let fit = fit_race(cars, &spans, laps)?;
     let mine = cars
         .iter()
         .find(|c| c.number == number)
@@ -612,7 +693,7 @@ pub fn optimization(
             "optimize searches dry strategies; this driver started on {start}"
         )));
     }
-    let (med, pit_sd, pit_stops_used) = pit_loss(cars, &fit, neutral, laps)?;
+    let (med, pit_sd, pit_stops_used) = pit_loss(cars, &fit, &spans, laps)?;
     let race = Race {
         fit: &fit,
         driver: number,
@@ -620,7 +701,7 @@ pub fn optimization(
         laps: (2..=laps).collect(),
         pit_loss: (med, pit_sd),
         drift: PACE_DRIFT_MS,
-        neutral: safety_cars.then(safety_car_model),
+        neutral: neutral_model(safety_cars, neutral, laps),
     };
 
     let min_distinct = if session == SessionKind::Race { 2 } else { 1 };
@@ -679,7 +760,15 @@ pub fn optimization(
         session,
         driver,
         laps,
-        model: sim_model(&fit, med, pit_sd, pit_stops_used, laps, safety_cars),
+        model: sim_model(
+            &fit,
+            med,
+            pit_sd,
+            pit_stops_used,
+            laps,
+            safety_cars,
+            neutral,
+        ),
         actual: SimStrategy {
             name: "actual".into(),
             pit_laps: set[0].pit_laps.clone(),
@@ -691,7 +780,7 @@ pub fn optimization(
         runs,
         seed,
         method: OPTIMIZE_METHOD.iter().map(|s| s.to_string()).collect(),
-        notes: model_notes(&fit, neutral, laps, &used),
+        notes: model_notes(&fit, &spans, safety_cars, laps, &used),
     })
 }
 
@@ -1075,6 +1164,24 @@ mod tests {
             neutralised_laps(&msgs),
             [(5, 7), (20, 21), (30, 31), (40, u32::MAX)]
         );
+        let n = neutralisations(&msgs);
+        let kinds: Vec<Flag> = n.iter().map(|x| x.2).collect();
+        assert_eq!(kinds, [Flag::Sc, Flag::Vsc, Flag::Sc, Flag::Sc]);
+        let f = race_flags(&n, 42);
+        assert_eq!(f.len(), 43);
+        assert_eq!(
+            &f[4..9],
+            [Flag::Green, Flag::Sc, Flag::Sc, Flag::Sc, Flag::Green]
+        );
+        assert_eq!(&f[20..22], [Flag::Vsc, Flag::Vsc]);
+        assert_eq!(&f[40..], [Flag::Sc, Flag::Sc, Flag::Sc]);
+        // A VSC that turns into a safety car is one safety car.
+        let turned = [
+            rc(3, "SafetyCar", None, "VIRTUAL SAFETY CAR DEPLOYED"),
+            rc(4, "SafetyCar", None, "SAFETY CAR DEPLOYED"),
+            rc(6, "SafetyCar", None, "SAFETY CAR IN THIS LAP"),
+        ];
+        assert_eq!(neutralisations(&turned), [(3, 6, Flag::Sc)]);
     }
 
     #[test]

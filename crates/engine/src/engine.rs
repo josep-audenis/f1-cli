@@ -934,7 +934,7 @@ impl Engine {
         compounds: Option<&[String]>,
         runs: u32,
         seed: u64,
-        safety_cars: bool,
+        safety_cars: SafetyCars,
     ) -> Result<Sourced<Simulation>> {
         let season = self.norm(season);
         let mut cx = Cx::default();
@@ -951,11 +951,8 @@ impl Engine {
         let (number, d) = self.resolve_entrant(&e, driver, "driver", &mut cx)?;
         let key = self.openf1_session(&e, kind, &mut cx)?;
         let cars = self.session_cars(&e, kind, key, &mut cx)?;
-        let neutral = analysis::neutralised_laps(&self.openf1.race_control(
-            key,
-            e.season,
-            &mut cx.sources,
-        )?);
+        let neutral =
+            analysis::neutralisations(&self.openf1.race_control(key, e.season, &mut cx.sources)?);
         let input = analysis::SimInput {
             pit_laps,
             compounds,
@@ -978,7 +975,7 @@ impl Engine {
         driver: &str,
         runs: u32,
         seed: u64,
-        safety_cars: bool,
+        safety_cars: SafetyCars,
     ) -> Result<Sourced<StrategyOptimization>> {
         let season = self.norm(season);
         let mut cx = Cx::default();
@@ -995,11 +992,8 @@ impl Engine {
         let (number, d) = self.resolve_entrant(&e, driver, "driver", &mut cx)?;
         let key = self.openf1_session(&e, kind, &mut cx)?;
         let cars = self.session_cars(&e, kind, key, &mut cx)?;
-        let neutral = analysis::neutralised_laps(&self.openf1.race_control(
-            key,
-            e.season,
-            &mut cx.sources,
-        )?);
+        let neutral =
+            analysis::neutralisations(&self.openf1.race_control(key, e.season, &mut cx.sources)?);
         let opt = analysis::optimization(
             e.to_ref(),
             kind,

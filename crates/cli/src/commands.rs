@@ -1145,7 +1145,7 @@ pub fn simulate(
     compounds: Option<&[String]>,
     runs: u32,
     seed: u64,
-    safety_cars: bool,
+    safety_cars: SafetyCars,
 ) -> Result<Report> {
     let data = e.simulate(
         season,
@@ -1288,16 +1288,33 @@ pub fn simulate(
 }
 
 fn safety_car_text(m: &SimModel) -> String {
-    match &m.safety_cars {
-        Some(s) => format!(
-            "{:.0}% chance of one, {:.0}% with VSCs; a stop under one costs {:.0}% (VSC {:.0}%)",
-            s.race_sc_chance * 100.0,
-            s.race_sc_or_vsc_chance * 100.0,
-            s.sc_pit_loss_share * 100.0,
-            s.vsc_pit_loss_share * 100.0
+    let Some(s) = &m.safety_cars else {
+        return "off".into();
+    };
+    let which = match (s.race_sc_chance, s.race_sc_or_vsc_chance) {
+        (Some(sc), Some(any)) => format!(
+            "{:.0}% chance of one, {:.0}% with VSCs",
+            sc * 100.0,
+            any * 100.0
         ),
-        None => "off".into(),
-    }
+        _ if s.actual.is_empty() => "the race's own: none".into(),
+        _ => {
+            let laps: Vec<String> = s
+                .actual
+                .iter()
+                .map(|n| match n.from_lap == n.to_lap {
+                    true => format!("{} lap {}", n.kind.to_uppercase(), n.from_lap),
+                    false => format!("{} laps {}-{}", n.kind.to_uppercase(), n.from_lap, n.to_lap),
+                })
+                .collect();
+            format!("the race's own: {}", laps.join(", "))
+        }
+    };
+    format!(
+        "{which}; a stop under one costs {:.0}% (VSC {:.0}%)",
+        s.sc_pit_loss_share * 100.0,
+        s.vsc_pit_loss_share * 100.0
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1309,7 +1326,7 @@ pub fn optimize_strategy(
     driver: &str,
     runs: u32,
     seed: u64,
-    safety_cars: bool,
+    safety_cars: SafetyCars,
 ) -> Result<Report> {
     let data = e.optimize_strategy(
         season,

@@ -257,10 +257,17 @@ chance.
 - **Pit stops:** a stop on a neutralised lap costs a share of the green-flag pit loss:
   53% under an SC and 82% under a VSC. Measured against the field on the same laps, over
   2024 and 2025 races: 107 SC stops and 25 VSC stops.
-- **Strategies do not react.** They keep their pit laps, so a strategy gains only when an
-  SC happens to fall on its stop.
+- **Strategies react.** At the start of a random SC, a strategy pits if its next stop was
+  due within 16 laps; at a VSC, within 4. In 2024 and 2025 dry races, 75% of drivers
+  with a stop to come pitted under a mid-race SC and 25% under a VSC. On green races of
+  those seasons, a planned stop falls within 16 and 4 laps of a given lap at those
+  shares. Only the next stop moves; later ones keep their laps. On Monza 2025, Norris
+  stopping on lap 40 instead of 46 is still about 2.4 s faster at P50. Because a safety
+  car often brings both stops onto the same lap, it is faster in 84% of runs rather than
+  95%.
 - **The race's own neutralisations** are replayed with `--safety-cars actual`, from race
-  control messages, the same in every run. Red flags count as an SC. On Qatar 2025 (SC on
+  control messages, the same in every run, and pit laps are kept as given. Red flags
+  count as an SC. On Qatar 2025 (SC on
   laps 7 to 10), Piastri stopping on lap 8 instead of laps 24 and 42 comes out 10.5 s
   faster in every run with them, and 1.5 s slower with random ones.
 

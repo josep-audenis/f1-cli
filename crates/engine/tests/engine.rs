@@ -877,6 +877,7 @@ fn optimize_finds_strategies_against_the_actual_one() {
     let chance = sc.race_sc_chance.unwrap();
     assert!(chance > 0.3 && chance < 0.6);
     assert!(sc.actual.is_empty());
+    assert_eq!((sc.sc_react_laps, sc.vsc_react_laps), (Some(16), Some(4)));
     let mode = |m| {
         e.optimize_strategy(SeasonSel::Year(2025), &monza, None, "NOR", 300, 1, m)
             .unwrap()
@@ -890,6 +891,7 @@ fn optimize_finds_strategies_against_the_actual_one() {
     let sc = actual.model.safety_cars.as_ref().unwrap();
     assert_eq!(sc.mode, SafetyCars::Actual);
     assert!(sc.actual.is_empty() && sc.race_sc_chance.is_none());
+    assert!(sc.sc_react_laps.is_none());
     assert_eq!(actual.candidates, green.candidates);
     assert!(matches!(
         e.optimize_strategy(

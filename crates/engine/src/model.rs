@@ -560,6 +560,10 @@ pub struct SimSafetyCars {
     pub race_sc_chance: Option<f64>,
     /// Random mode: chance of at least one SC or VSC in a race of this length.
     pub race_sc_or_vsc_chance: Option<f64>,
+    /// Random mode: a strategy pits at the start of an SC / VSC when its next stop was
+    /// due within this many laps.
+    pub sc_react_laps: Option<u32>,
+    pub vsc_react_laps: Option<u32>,
     /// Actual mode: the race's neutralisations, as replayed. Empty in random mode.
     pub actual: Vec<SimNeutralisation>,
 }

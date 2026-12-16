@@ -1293,9 +1293,11 @@ fn safety_car_text(m: &SimModel) -> String {
     };
     let which = match (s.race_sc_chance, s.race_sc_or_vsc_chance) {
         (Some(sc), Some(any)) => format!(
-            "{:.0}% chance of one, {:.0}% with VSCs",
+            "{:.0}% chance of one, {:.0}% with VSCs; strategies pit under one if due within {} laps (VSC {})",
             sc * 100.0,
-            any * 100.0
+            any * 100.0,
+            s.sc_react_laps.unwrap_or(0),
+            s.vsc_react_laps.unwrap_or(0)
         ),
         _ if s.actual.is_empty() => "the race's own: none".into(),
         _ => {

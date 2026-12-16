@@ -329,7 +329,7 @@ pub const SIM_METHOD: &[&str] = &[
     "One lap-time model is fitted to this race by least squares over every driver's clean laps (see pace): a base pace per driver, an offset and a wear rate per compound, and a fuel effect per lap of race progress. Stints starting at different points in the race separate fuel from wear.",
     "Pit loss is the median, over green-flag stops in this race, of in-lap plus out-lap time minus the model's two laps; its spread is the interquartile range / 1.349.",
     "Each run draws the model's coefficients from their fitted uncertainty, one noise value per lap and one pit loss per stop. Both strategies share the draws, so their difference is sharper than either time.",
-    "Safety cars and virtual safety cars (see `model.safety_cars`, and the README's Validation section): a neutralised lap is run at the field's pace whatever the tyres, and a stop under one costs less. By default each run draws them at random, at rates fitted on 2023 and 2024 races and the same for every circuit. With --safety-cars actual every run replays the race's own (red flags count as a safety car); with --safety-cars off every lap is green. Strategies keep their pit laps and do not react to a safety car.",
+    "Safety cars and virtual safety cars (see `model.safety_cars`, and the README's Validation section): a neutralised lap is run at the field's pace whatever the tyres, and a stop under one costs less. By default each run draws them at random, at rates fitted on 2023 and 2024 races and the same for every circuit. With random ones, a strategy reacts: at the start of an SC it pits if its next stop was due within 16 laps, and of a VSC within 4 (calibrated on 2024 and 2025 races, where 75% and 25% of drivers with a stop to come pitted under one). With --safety-cars actual every run replays the race's own (red flags count as a safety car) and pit laps are kept as given; with --safety-cars off every lap is green.",
     "Not modelled: traffic and overtaking, track position, rivals' reactions, tyre sets already used before the race, and cliffs in tyre wear beyond the laps observed. Times exclude lap 1.",
     "Fitted on the race it simulates, so it explains rather than predicts.",
     "Each run also draws a pace drift per lap (standard deviation 490 ms) for what the model cannot see: pace management, traffic, track changes. It is calibrated on 2024 races so that 80% of real times fall within P10 to P90. On 2025 races, held out, 84% did (`f1 backtest`; see the README's Validation section). The drift is the same for both strategies, so it widens their times but not their difference.",
@@ -535,6 +535,9 @@ fn ms_signed(s: SimSpread<f64>) -> SimSpread<i64> {
 /// lap after it). Checked on 2025, held out: 48% of races predicted to have an SC, 50%
 /// did. Pit loss and lap time against the field under each, from 2024 and 2025 laps.
 /// Per-circuit rates were tried and predicted 2025 no better (see the README).
+/// Reaction windows: in 2024 and 2025 dry races, 75% of drivers with a stop to come
+/// pitted under a mid-race SC and 25% under a VSC; on green races of those seasons, a
+/// stop falls within 16 laps (SC) / 4 laps (VSC) of a given lap at those shares.
 // shortcut: one set of rates for every circuit; revisit with more seasons per circuit.
 pub fn safety_car_model() -> f1_cli_sim::Neutral {
     f1_cli_sim::Neutral {
@@ -549,6 +552,8 @@ pub fn safety_car_model() -> f1_cli_sim::Neutral {
         vsc_pit_factor: 0.82,
         sc_lap_factor: 1.48,
         vsc_lap_factor: 1.11,
+        sc_react_laps: 16,
+        vsc_react_laps: 4,
         actual: None,
     }
 }
@@ -572,6 +577,8 @@ fn sim_model(
         vsc_pit_loss_share: n.vsc_pit_factor,
         sc_start_chance: random.map(|_| n.sc_start),
         sc_per_lap: random.map(|_| n.sc_per_lap),
+        sc_react_laps: random.map(|_| n.sc_react_laps),
+        vsc_react_laps: random.map(|_| n.vsc_react_laps),
         vsc_per_lap: random.map(|_| n.vsc_per_lap),
         race_sc_chance: random.map(|_| 1.0 - (1.0 - n.sc_start) * (-n.sc_per_lap * green).exp()),
         race_sc_or_vsc_chance: random

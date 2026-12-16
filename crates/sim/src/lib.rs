@@ -232,6 +232,11 @@ pub struct Neutral {
     /// Lap time under a safety car / virtual safety car, as a multiple of a green lap.
     pub sc_lap_factor: f64,
     pub vsc_lap_factor: f64,
+    /// Random draws only: a strategy moves its next stop to the first lap of a safety
+    /// car / VSC when that stop was due within this many laps. With `actual`, pit laps
+    /// are kept as given: they are the question asked.
+    pub sc_react_laps: u32,
+    pub vsc_react_laps: u32,
     /// The race's own flag on each lap, 1-based (index 0 unused; missing laps are
     /// green). When set, every run uses it instead of drawing at the rates above.
     pub actual: Option<Vec<Flag>>,
@@ -297,6 +302,34 @@ impl Neutral {
             Flag::Green => 1.0,
             Flag::Sc => self.sc_pit_factor,
             Flag::Vsc => self.vsc_pit_factor,
+        }
+    }
+}
+
+impl Strategy {
+    /// This strategy after reacting to `flags`: at the first lap of each neutralisation,
+    /// the next stop moves there if it was due within the reaction window.
+    fn react(&self, n: &Neutral, flags: &[Flag], total_laps: u32) -> Strategy {
+        let mut pit_laps = self.pit_laps.clone();
+        for lap in 1..total_laps {
+            let f = flag_at(flags, lap);
+            if f == flag_at(flags, lap - 1) {
+                continue; // not the first lap of a deployment
+            }
+            let window = match f {
+                Flag::Green => continue,
+                Flag::Sc => n.sc_react_laps,
+                Flag::Vsc => n.vsc_react_laps,
+            };
+            if let Some(p) = pit_laps.iter_mut().find(|p| **p >= lap)
+                && *p - lap <= window
+            {
+                *p = lap;
+            }
+        }
+        Strategy {
+            pit_laps,
+            ..self.clone()
         }
     }
 }
@@ -368,6 +401,11 @@ pub fn simulate(
                 .map_or(1.0, |(n, f)| n.pit_factor(flag_at(f, p)))
         };
         for (s, total) in strategies.iter().zip(out.iter_mut()) {
+            let reacted = match &flags {
+                Some((n, f)) if n.actual.is_none() => Some(s.react(n, f, race.total_laps)),
+                _ => None,
+            };
+            let s = reacted.as_ref().unwrap_or(s);
             let mut t: f64 = s
                 .pit_laps
                 .iter()
@@ -754,8 +792,32 @@ mod tests {
             vsc_pit_factor: 0.8,
             sc_lap_factor: 1.5,
             vsc_lap_factor: 1.1,
+            sc_react_laps: 0,
+            vsc_react_laps: 0,
             actual: None,
         }
+    }
+
+    #[test]
+    fn strategies_pit_under_a_nearby_safety_car() {
+        let n = Neutral {
+            sc_react_laps: 10,
+            vsc_react_laps: 2,
+            ..neutral(0.0, 0.0, vec![1])
+        };
+        let mut f = vec![Flag::Green; 61];
+        f[20..=23].fill(Flag::Sc);
+        f[40..=41].fill(Flag::Vsc);
+        let s = |p: Vec<u32>| Strategy {
+            pit_laps: p,
+            compounds: vec!["A".into(); 3],
+            first_age: 0,
+        };
+        let r = |p: Vec<u32>| s(p).react(&n, &f, 60).pit_laps;
+        assert_eq!(r(vec![28, 42]), [20, 40]); // both within their windows
+        assert_eq!(r(vec![31, 45]), [31, 45]); // both too far off
+        assert_eq!(r(vec![15, 25]), [15, 20]); // the first is done; the next moves
+        assert_eq!(r(vec![21, 50]), [20, 50]);
     }
 
     #[test]
